@@ -1,11 +1,41 @@
 # MotorApertura
 
-Drives the **LEEM aperture** — a stepper on an **Arduino Mega 2560** with a
-**DRV8825** step/dir driver, over USB serial. Home-made hardware: this file,
+Drives the **LEEM aperture** — a stepper on an Arduino with a **DRV8825**
+step/dir driver, over USB serial. Home-made hardware: this file,
 `MotorApertura.py` and `firmware/MotorApertura/MotorApertura.ino` are the
 specification, and they have to be kept in step with each other.
 
 The aperture has **four working positions**.
+
+## The board, and its pins
+
+The sketch builds for either board; it picks the pins and sizes the EEPROM
+ring from the chip it is compiled for.
+
+| | Mega 2560 | Nano (ATmega328P) |
+|---|---|---|
+| DIR | 31 | **4** |
+| STEP | 33 | **5** |
+| EEPROM | 4096 B → 512 slots | 1024 B → 128 slots |
+| USB chip | ATmega16U2, `2341:0042` | CH340, `1a86:7523` |
+| FQBN | `arduino:avr:mega` | `arduino:avr:nano:cpu=atmega328` |
+
+Why those pins on the Nano, which only reaches D13: D0 and D1 are the USB
+serial, D13 carries the on-board LED and is toggled by the bootloader, and
+A6/A7 are analogue inputs only and cannot drive anything. **D2 and D3 are
+left free on purpose** — they are the only pins on this chip with an
+external interrupt, which is where a limit switch belongs if one is ever
+fitted. D6 is the obvious spare if the DRV8825's ENABLE is ever wired, to
+drop the holding current while the aperture sits still.
+
+Getting a pin wrong is silent: `digitalWrite()` on a pin that does not exist
+compiles and then does nothing, and the motor simply never moves.
+
+⚠️ Opening the serial port resets the board, and with this server that
+happens on **every connection**. For the second or so that the bootloader
+runs, the pins are high-impedance and the STEP line floats. A **10 kΩ
+pull-down from STEP to GND** keeps it from picking up noise and stepping on
+its own.
 
 Intended for `pi-laser`, device `leem/motion/apertura`. Not registered in the
 Tango database yet.
@@ -43,18 +73,24 @@ ever changed.
 
 ### The EEPROM will not wear out
 
-The ATmega2560 is rated **100,000 write cycles per cell**, which at one write
-per move and 100 moves a day is about four years — a real risk, not a
-theoretical one. So the records rotate through a ring of **512 slots**, each
-holding a sequence number and the position, and the live record is whichever
-has the highest sequence:
+AVR EEPROM is rated **100,000 write cycles per cell**, which at one write per
+move and 100 moves a day is about four years — a real risk, not a
+theoretical one. So the records rotate through a ring of slots, each holding
+a sequence number and the position, and the live record is whichever has the
+highest sequence:
 
 ```
-100,000 cycles x 512 slots = 51,200,000 moves
+Mega 2560   100,000 cycles x 512 slots = 51,200,000 moves
+Nano        100,000 cycles x 128 slots = 12,800,000 moves
 ```
 
-Over a thousand years at the same rate. Two things that keep it that way, and
-that must not be undone:
+Centuries at the same rate, on either board. **The slot count is computed
+from the chip** (`E2END`), not written down: a fixed 512 would have run four
+times off the end of a Nano's 1 KB and corrupted the position in silence. A
+`static_assert` fails the build if the ring ever stops filling the EEPROM
+exactly.
+
+Two more things that keep it that way, and that must not be undone:
 
 - the position is written **once per move, never per step** — a write inside
   the stepping loop would destroy the EEPROM in days;
@@ -64,7 +100,7 @@ that must not be undone:
 
 | Property | |
 |---|---|
-| `SerialPort` | the **by-id** path, carrying this board's serial number. Not `/dev/ttyACM0`: that number depends on what enumerated first and moves when the board is replugged |
+| `SerialPort` | the port. **See the warning below**: only the Mega has a by-id path worth trusting |
 | `Baudrate` | 9600 |
 | `MaxStepsPerMove` | 20000. A single move longer than this is refused — there is no limit switch, so a mistyped `MoveSteps(200000)` would drive the aperture into its end stop for eight minutes |
 | `StepsPerRevolution` | 200, informational only |
@@ -113,6 +149,34 @@ port or the board cannot be talked to.
   shows up in Jive where someone would look for it. It updates the in-memory
   copy too, since a property otherwise only takes effect at `Init`.
 
+### ⚠️ A CH340 board has no serial number
+
+The Mega identifies itself uniquely, so its by-id path pins that exact board:
+
+```
+/dev/serial/by-id/usb-Arduino__www.arduino.cc__0042_75833313633351D02011-if00
+```
+
+A CH340 clone does not. It reports `ID_SERIAL=1a86_USB_Serial` — the same
+for every CH340 ever made — so its by-id path is generic:
+
+```
+/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0
+```
+
+Plug a second CH340 device into the same machine and the two collide. On a
+Nano, use the **by-path** name instead, which identifies the physical USB
+socket rather than the board:
+
+```
+/dev/serial/by-path/pci-0000:08:00.3-usb-0:3:1.0-port0
+```
+
+It is stable as long as the board stays in the same socket, and moving it to
+another one is then a visible change rather than a silent swap. The
+identity check at start-up is the backstop either way: a board that does not
+answer `MotorApertura` is not driven.
+
 ## The firmware
 
 Two sketches live under `firmware/`:
@@ -130,9 +194,21 @@ Building and flashing, with the board plugged into a machine that has
 `arduino-cli` and the `arduino:avr` core:
 
 ```bash
+# Mega 2560
 arduino-cli compile -b arduino:avr:mega MotorApertura/firmware/MotorApertura
 arduino-cli upload  -b arduino:avr:mega -p /dev/ttyACM0 MotorApertura/firmware/MotorApertura
+
+# Nano with a CH340. The port is ttyUSB, not ttyACM, because the kernel
+# driver is ch341 rather than the CDC-ACM one.
+arduino-cli compile -b arduino:avr:nano:cpu=atmega328 MotorApertura/firmware/MotorApertura
+arduino-cli upload  -b arduino:avr:nano:cpu=atmega328 -p /dev/ttyUSB0 MotorApertura/firmware/MotorApertura
 ```
+
+Nothing auto-detects a clone: a CH340 announces itself as a generic serial
+adapter, not as an Arduino, so `arduino-cli board list` and the IDE both
+show the port as `Unknown` and the board has to be named by hand. If the
+upload fails with `stk500_recv(): programmer is not responding`, the board
+has the older bootloader — use `cpu=atmega328old`.
 
 ⚠️ **Stop the device server first** if it is running: it holds the port open
 and the upload will fail. And remember that opening the port at all resets

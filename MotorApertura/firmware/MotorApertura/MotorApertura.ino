@@ -27,8 +27,23 @@
 // RAM: it is kept in EEPROM, and the identity line is printed on boot so the
 // device server can check what it is talking to.
 
+// Which pins carry DIR and STEP depends on the board, and getting this
+// wrong is silent: digitalWrite() on a pin that does not exist compiles and
+// then does nothing, so the motor simply never moves.
+#if defined(__AVR_ATmega2560__)
+// Arduino Mega 2560.
 #define dirPin 31
 #define stepPin 33
+#else
+// Arduino Nano (ATmega328P), which only goes up to D13. D0 and D1 are the
+// USB serial, D13 carries the on-board LED and is toggled by the bootloader,
+// and A6/A7 are analogue inputs only and cannot drive anything. D2 and D3
+// are deliberately left alone: they are the only pins on this chip with an
+// external interrupt, and that is where a limit switch belongs if one is
+// ever fitted.
+#define dirPin 4
+#define stepPin 5
+#endif
 
 // Full step on this driver today. Informational only -- nothing here divides
 // by it any more -- but worth keeping in step with the DRV8825's microstep
@@ -55,8 +70,18 @@
 
 #include <EEPROM.h>
 
-#define SLOT_COUNT 512
-#define SLOT_SIZE  8            // uint32 seq + int32 position = 4096 bytes
+#define SLOT_SIZE  8            // uint32 seq + int32 position
+// Sized from the chip, not written down: the Mega 2560 has 4096 bytes of
+// EEPROM and a Nano 1024, so a fixed 512 slots would have run four times off
+// the end of a Nano and corrupted the position in silence.
+//   Mega 2560 -> 512 slots, over 51 million moves
+//   Nano      -> 128 slots, nearly 13 million
+#define SLOT_COUNT ((E2END + 1) / SLOT_SIZE)
+// If a future chip's EEPROM is not a whole number of slots, the last
+// bytes would go unused and the arithmetic above would quietly stop
+// describing what runs. Caught at compile time instead.
+static_assert(SLOT_COUNT * SLOT_SIZE == E2END + 1,
+              "the ring must fill the EEPROM exactly");
 #define SEQ_EMPTY  0xFFFFFFFFUL
 
 long position = 0;
