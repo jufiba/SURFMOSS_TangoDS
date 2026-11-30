@@ -59,6 +59,52 @@ its own.
 Intended for `pi-laser`, device `leem/motion/apertura-contraste`. Not
 registered in the Tango database yet.
 
+## ENABLE, and whether to wire it
+
+The DRV8825's `ENABLE` is **active LOW and has an internal pull-down**, so a
+pin left floating means *enabled*. Without the wire the motor therefore
+holds current **permanently**, and `E0`/`E1` have no effect on the hardware
+whatever the sketch thinks.
+
+**It is worth wiring.** The argument is heat: a stepper holding at the
+current these drivers are usually set to is a continuous heat source bolted
+to the aperture mechanism, conducted straight into the one thing whose
+alignment matters. Being able to de-energise it between moves removes that.
+Secondary: the aperture can be turned by hand without fighting the motor,
+and the current draw drops.
+
+It costs one jumper and **changes nothing by default** — the sketch drives
+the pin to `DRIVER_ON` in `setup()`, which is exactly what a floating pin
+already did — so wiring it does not commit you to using it.
+
+⚠️ **Whether the aperture can be released at all depends on the mechanism
+holding its position without current.** A leadscrew holds itself; a belt or
+a pinion does not, and the aperture will drop. Try it by hand before
+trusting `SetHold(False)`. If it does not hold, wire the pin anyway and
+simply never release it.
+
+### What releasing costs, and why a move is then refused
+
+Stepping a disabled driver sends the pulses out to nothing: **the motor does
+not turn while the counter advances**, and the position ends up at a number
+the aperture never reached. Protocol version 2 did exactly that. Version 3
+**refuses** a move or a home while released, with `ERR nohold`, at both ends
+— the board, and the server before it even sends.
+
+Refusing rather than silently re-energising is deliberate. Restoring the
+current jumps the rotor to the nearest full step, and worse, it would vouch
+for a count that may have stopped being true at any moment while the shaft
+was free. Only `SetHold(True)` followed by `Home()` — or `Zero()`, which is
+someone *declaring* a reference — puts that right, and all three are things
+a person has to mean.
+
+`Zero()` is allowed while released, unlike a move: it is the command whose
+whole meaning is "wherever it ended up, call it zero".
+
+`Status` keeps saying so after the motor is re-held, until the next `Home()`
+or `Zero()`. Re-energising stops the aperture moving from then on; it does
+not re-establish where it is.
+
 ## The limit switches
 
 Two **Omron EE-SX770** slot sensors: a 5 mm through-beam fork with the
@@ -102,18 +148,32 @@ ASCII, `\n`-terminated, 8N1 at 9600. One line of reply per command.
 
 | Sent | Reply | |
 |---|---|---|
-| `I` | `MotorApertura 2 <name>` | identity, version, which aperture |
-| `?` | `POS <position> <home> <end>` | where the board thinks it is |
+| `I` | `MotorApertura 3 <name>` | identity, version, which aperture |
+| `?` | `POS <position> <home> <end> <hold>` | where the board thinks it is |
 | `+<n>` | `OK`/`STOP <moved> <position> <home> <end>` | move `n` steps **in** |
 | `-<n>` | `OK`/`STOP <moved> <position> <home> <end>` | move `n` steps **out** |
 | `H` | `OK <moved> 0 <home> <end>` or `ERR nohome` | home on the zero flag |
 | `Z` | `OK 0 0 <home> <end>` | call this spot zero |
 | `E1` / `E0` | `OK 0 <position> <home> <end>` | hold the motor / release it |
+| `+`, `-`, `H` while released | `ERR nohold` | see [ENABLE](#enable-and-whether-to-wire-it) |
 | anything else | `ERR formato` | |
 
 Every command that acts answers the **same five fields**, so the server has
 one parser. `STOP` instead of `OK` means a limit switch ended the move
-early, and `<moved>` is how far it actually got.
+early, and `<moved>` is how far it actually got. `?` carries a sixth field
+of its own, the hold state, which the move replies do not need: it cannot
+change during a move.
+
+### Protocol versions
+
+The server checks the version in the identity line and FAULTs on a mismatch,
+because every change so far has been one that goes wrong quietly.
+
+| | |
+|---|---|
+| **3** | A move or a home while the motor is released is **refused**. Version 2 counted the steps anyway. `?` gained the hold field. |
+| **2** | **The sign of the direction was reversed**: positive now drives the aperture **in**. A version 1 board moves the wrong way on every command. |
+| **1** | The original. `Motor.ino`, kept under `firmware/`, is older still and took *revolutions*. |
 
 **The reply to a move comes out when the move has finished**, not when it
 starts. That is the whole point of the protocol: it is what lets this server
@@ -260,7 +320,7 @@ again and this whole problem goes away.
 | `Home()` | find the zero flag and call it 0 |
 | `Settle()` | take the slack up; use before `SavePreset` |
 | `SavePreset(n)` | save the position now as preset `n` |
-| `SetHold(bool)` | hold the motor, or release it to turn by hand |
+| `SetHold(bool)` | hold the motor, or release it to turn by hand. **Moves are refused while released**, and the position needs a `Home()` afterwards |
 | `Zero()` | call this spot zero, without looking for the flag |
 
 States: `ON` idle, `MOVING` while the board is stepping, `FAULT` when the
@@ -281,7 +341,17 @@ port or the board cannot be talked to.
   of step with reality, and only `Home()` or `Zero()` fixes it.
 - **`SetHold(False)` is visible in `Status` until it is undone**, not just
   in the reply to the command. A released motor is exactly the state in
-  which the position quietly stops meaning anything.
+  which the position quietly stops meaning anything. And the warning does
+  not vanish when the motor is re-held: it changes to say the count needs a
+  reference, until `Home()` or `Zero()` gives it one.
+- **A move while the motor is released is refused**, here and by the board,
+  and so is `SavePreset` — the number would be where the aperture was
+  before it was let go, written into the database where it outlives the
+  session that made it. See
+  [ENABLE](#enable-and-whether-to-wire-it).
+- **The board is asked for the hold state, not told it.** `?` reports it, so
+  a serial terminal that typed `E0` during commissioning does not leave this
+  server working from a stale copy.
 - **A move does not block the Tango call.** At 2.4 ms a step even a modest
   move takes seconds, and a client call that blocked that long would hit the
   default 3 s Tango timeout and be reported as a failure while the aperture
@@ -318,8 +388,9 @@ Two sketches live under `firmware/`:
 build by sketch path, *not* by board, so compiling for the Mega and then
 uploading for the Nano silently flashes **the Mega binary onto the Nano**.
 It uploads cleanly, verifies, and the board then answers nothing at all. The
-byte count in the verbose output is the tell: 6254 for the Nano, 6938 for
-the Mega.
+byte count in the verbose output is the tell: 6330 for the Nano, 7014 for
+the Mega (`contraste`; the `iluminacion` build is 6332, two bytes of name
+longer).
 
 ```bash
 BP=/tmp/build-nano && rm -rf "$BP"

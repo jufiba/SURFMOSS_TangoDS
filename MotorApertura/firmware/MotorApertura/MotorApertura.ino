@@ -10,12 +10,14 @@
 // command, and for a move that line comes out when the move has FINISHED --
 // which is what lets the device server know it is done.
 //
-//   I       -> MotorApertura 2 <name>    identity, version, which aperture
-//   ?       -> POS <position> <home> <end>
+//   I       -> MotorApertura 3 <name>    identity, version, which aperture
+//   ?       -> POS <position> <home> <end> <hold>
 //   +<n>    -> OK|STOP <moved> <position> <home> <end>    move n steps in
 //   -<n>    -> OK|STOP <moved> <position> <home> <end>    move n steps out
+//           -> ERR nohold                  the motor is released
 //   H       -> OK <moved> 0 <home> <end>   home on the zero flag
 //           -> ERR nohome                  flag not found within range
+//           -> ERR nohold                  the motor is released
 //   Z       -> OK 0 0 <home> <end>         call this spot zero
 //   E1/E0   -> OK 0 <position> <home> <end>   driver hold on/off
 //   other   -> ERR formato
@@ -25,16 +27,33 @@
 // move early: <moved> is then how far it actually got, which is why the
 // board's position is always believed over the one the caller expected.
 //
-// BEWARE, two things changed in protocol version 2:
+// BEWARE what changed between versions. The device server checks the version
+// and refuses a board that does not speak this one, because every one of
+// these changes is of the kind that moves the wrong thing quietly.
 //
-//   1. THE SIGN OF THE DIRECTION IS REVERSED. In version 1 a negative count
-//      drove the aperture in and a positive one drove it out. Now positive
-//      drives it IN, towards the end flag, and negative drives it OUT,
-//      towards the zero flag. Anything that remembers version 1 step counts
-//      will move the wrong way.
-//   2. The unit is STEPS, not revolutions -- that was already true in
-//      version 1, but Motor.ino (kept beside this one) multiplied by 200,
-//      so its "+5" meant five turns.
+// Version 3:
+//
+//   * A MOVE OR A HOME WHILE THE MOTOR IS RELEASED IS REFUSED, with
+//     ERR nohold. Version 2 took the step pulses anyway: the motor stood
+//     still, while the counter advanced and was written to EEPROM, so the
+//     position stopped describing where the aperture was and nothing said
+//     so. It could only bite once ENABLE was physically wired -- a floating
+//     ENABLE means "enabled", so E0 did nothing at all before that -- which
+//     is exactly why it was worth catching before the wire went in.
+//   * ? reports the hold state as a fifth field, so the board is the source
+//     of truth for that as well as for the position. The move replies keep
+//     their five fields: the hold state cannot change during a move.
+//
+// Version 2:
+//
+//   * THE SIGN OF THE DIRECTION IS REVERSED. In version 1 a negative count
+//     drove the aperture in and a positive one drove it out. Now positive
+//     drives it IN, towards the end flag, and negative drives it OUT,
+//     towards the zero flag. Anything that remembers version 1 step counts
+//     will move the wrong way.
+//   * The unit is STEPS, not revolutions -- that was already true in
+//     version 1, but Motor.ino (kept beside this one) multiplied by 200,
+//     so its "+5" meant five turns.
 //
 // Opening the serial port resets the board, so the position cannot live in
 // RAM: it is kept in EEPROM, and the identity line is printed on boot.
@@ -58,7 +77,7 @@
 #ifndef APERTURE_NAME
 #define APERTURE_NAME "contraste"
 #endif
-#define FW_VERSION    2
+#define FW_VERSION    3
 
 // --------------------------------------------------------------- pins --
 // Getting a pin wrong is silent: digitalWrite() on a pin that does not
@@ -87,7 +106,7 @@
 #endif
 
 // Which level on DIR drives the aperture IN. Reversed from version 1 of
-// this protocol, which is the whole of change (1) in the header above.
+// this protocol, which is the sign change described in the header above.
 #define DIR_IN   HIGH
 #define DIR_OUT  LOW
 
@@ -96,8 +115,29 @@
 // default -- the motor holds the aperture where it is between moves, as it
 // always has -- while making it possible to let go, which is what you want
 // when the mechanism is being worked on by hand.
+//
+// IF ENABLE IS NOT WIRED, E0 and E1 still do what is written here as far as
+// this sketch is concerned: the motor stays energised whatever they say, and
+// a move refused for being released is refused over a motor that would in
+// fact have turned. That is the harmless direction to be wrong in, and it
+// is why nothing here tries to detect whether the wire is there -- it
+// cannot be read back.
 #define DRIVER_ON   LOW
 #define DRIVER_OFF  HIGH
+
+// Whether the driver is energised. Kept because the pin cannot be read back
+// usefully and, more to the point, because a move while it is off must be
+// REFUSED rather than counted. Stepping a disabled driver sends the pulses
+// out to nothing: the motor does not turn, and the counter would arrive at
+// a number the aperture never reached.
+//
+// Refusing is deliberate, and better than re-energising on the way in:
+// restoring the current jumps the rotor to the nearest full step, and worse,
+// it would vouch for a count that may have stopped being true at any point
+// while the shaft was free to be turned by hand. Only E1 and then a Home()
+// -- or a Z, which is someone saying "here is the reference now" -- can put
+// that right, and all three are things a person has to mean.
+bool holding = true;
 
 // Omron EE-SX770: NPN open collector, and Dark-ON, so the output transistor
 // conducts when the slot is BLOCKED. With the internal pull-up that makes a
@@ -286,7 +326,10 @@ void setup() {
   pinMode(enablePin, OUTPUT);
   digitalWrite(stepPin, LOW);
   // Enabled on boot, which is what a floating ENABLE did before this pin
-  // was driven at all: the motor holds the aperture where it is.
+  // was driven at all: the motor holds the aperture where it is. Opening
+  // the serial port resets the board, so a client always finds it holding,
+  // whatever state the previous session left it in.
+  holding = true;
   digitalWrite(enablePin, DRIVER_ON);
   // The EE-SX770 is an open-collector output and needs a pull-up. The
   // internal one works; an external 4k7-10k at the board is better with a
@@ -317,9 +360,14 @@ void loop() {
     Serial.print(' ');
     Serial.print(atHome() ? 1 : 0);
     Serial.print(' ');
-    Serial.println(atEnd() ? 1 : 0);
+    Serial.print(atEnd() ? 1 : 0);
+    Serial.print(' ');
+    Serial.println(holding ? 1 : 0);
     return;
   }
+  // Allowed while released, unlike a move: this is the one command that
+  // MEANS "wherever the aperture has ended up, call it zero", which is
+  // exactly what is wanted after turning the shaft by hand.
   if (c == 'Z') {
     position = 0;
     positionSave();
@@ -332,11 +380,18 @@ void loop() {
       Serial.println("ERR formato");
       return;
     }
-    digitalWrite(enablePin,
-                 input.charAt(1) == '1' ? DRIVER_ON : DRIVER_OFF);
+    holding = input.charAt(1) == '1';
+    digitalWrite(enablePin, holding ? DRIVER_ON : DRIVER_OFF);
     printReply("OK", 0);
     return;
   }
+
+  // Everything below here turns the motor. One check for all of it, so a
+  // command added later is refused by default rather than by remembering.
+  if (c == 'H' || c == '+' || c == '-') {
+    if (!holding) { Serial.println("ERR nohold"); return; }
+  }
+
   if (c == 'H') {
     long moved = 0;
     bool ok = doHome(&moved);

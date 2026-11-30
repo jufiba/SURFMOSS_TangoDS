@@ -52,7 +52,11 @@ Failure modes and what this server does about each:
                                 rather than taking the whole process down
   board does not identify,   -> FAULT. Another Arduino on the same USB tree,
   or is the other aperture,     or the other aperture's board, would
-  or speaks version 1           otherwise be driven as if it were this one
+  or speaks an older protocol   otherwise be driven as if it were this one
+  a move while the motor is  -> refused, here and by the board. The pulses
+  released                      would go out to a disabled driver: the
+                                aperture would stand still while the count
+                                advanced, and nothing would say so
   no reply to a move         -> FAULT; the move may or may not have happened,
                                 so the position is marked unknown rather than
                                 guessed
@@ -93,10 +97,13 @@ SECONDS_PER_STEP = 0.0024
 # serial round trip and a board that is a little slower than the arithmetic.
 REPLY_MARGIN = 5.0
 
-# The sketch's protocol version. Checked rather than assumed because version
-# 2 reversed the sign of the direction: a version 1 board driven by this
-# server would move the aperture the wrong way on every command.
-PROTOCOL_VERSION = 2
+# The sketch's protocol version. Checked rather than assumed because every
+# version so far changed something that goes wrong silently: version 2
+# reversed the sign of the direction, so a version 1 board would move the
+# aperture the wrong way on every command, and version 3 made a move while
+# the motor is released a refusal instead of a step count that advances
+# while the aperture stands still.
+PROTOCOL_VERSION = 3
 
 
 class BoardRefused(Exception):
@@ -138,7 +145,7 @@ class MoveThread(threading.Thread):
             job = ds.jobs.get()
             if job is None:
                 return
-            legs, what = job
+            legs, what, reference, hold_after = job
             try:
                 ds.set_state(tango.DevState.MOVING)
                 ds.set_status(what)
@@ -160,6 +167,20 @@ class MoveThread(threading.Thread):
                     ds.warn_stream("%s: stopped by a limit switch at %d"
                                    % (what, ds.position))
                 else:
+                    # Applied here rather than in the command that asked for
+                    # it, so that Status is never written from a state the
+                    # board has not reached: setting it in the command would
+                    # race this thread for the one case -- SetHold -- where
+                    # the two disagree.
+                    if hold_after is not None:
+                        ds.holding = hold_after
+                        if not hold_after:
+                            # The shaft is free from here on, so the count
+                            # can no longer be vouched for until there is a
+                            # new physical reference.
+                            ds.released_since_reference = True
+                    if reference:
+                        ds.released_since_reference = False
                     ds.set_status(ds.idle_status())
             except BoardRefused as exc:
                 # It declined, so its step count is still good -- but the
@@ -233,15 +254,23 @@ class MotorApertura(Device):
         return parts[0] == "STOP"
 
     def read_board_position(self):
-        """Ask the board where it is: POS <position> <home> <end>."""
+        """Ask the board where it is: POS <position> <home> <end> <hold>.
+
+        The hold state comes from the board for the same reason the position
+        does: this server is not the only thing that can have set it -- a
+        serial terminal typing E0 by hand during commissioning is the likely
+        one -- and a stale copy of it here would decide whether moves are
+        refused.
+        """
         reply = self.exchange("?")
         parts = reply.split()
-        if len(parts) != 4 or parts[0] != "POS":
-            raise RuntimeError("expected 'POS <position> <home> <end>', "
-                               "got %r" % reply)
+        if len(parts) != 5 or parts[0] != "POS":
+            raise RuntimeError("expected 'POS <position> <home> <end> "
+                               "<hold>', got %r" % reply)
         self.position = int(parts[1])
         self.at_home = parts[2] == "1"
         self.at_end = parts[3] == "1"
+        self.holding = parts[4] == "1"
         self.position_known = True
 
     def preset_list(self):
@@ -274,11 +303,21 @@ class MotorApertura(Device):
         A released motor has to be visible here and not only in the reply to
         the command that released it: that state outlives the command, and
         it is the one where the position quietly stops meaning anything.
+
+        And it leaves a mark once it is over. Re-energising the motor does
+        not re-establish where the aperture is -- it only stops it moving
+        from here on -- so the warning changes rather than disappears, and
+        goes away when Home() or Zero() gives the count a reference again.
         """
         text = "At %d steps%s" % (self.position, self.where_name())
         if not self.holding:
-            text += (". The motor is RELEASED: anything that moves the "
-                     "aperture now is not counted")
+            text += (". The motor is RELEASED: the aperture can be turned "
+                     "by hand, nothing counts it, and moves are refused "
+                     "until SetHold(True)")
+        elif self.released_since_reference:
+            text += (". The motor has been released since the last "
+                     "reference, so this number is only right if nothing "
+                     "moved the aperture meanwhile; Home() to be sure")
         return text
 
     def move_leg(self, steps):
@@ -312,15 +351,31 @@ class MotorApertura(Device):
                     self.move_leg(-backlash)]
         return [self.move_leg(delta)]
 
-    def submit(self, legs, what):
+    def submit(self, legs, what, moves=True, reference=False,
+               hold_after=None):
         """Hand a job to MoveThread, having checked what can be checked here.
 
         Refusing in the command, rather than in the thread, is what lets the
         caller see why: a command that returns and then quietly does nothing
         is the failure this whole server is written to avoid.
+
+        `moves` says the job turns the motor, and defaults to true so that a
+        command added later gets the released-motor check without anyone
+        having to remember it. `reference` marks a job that establishes
+        where the aperture is. `hold_after` is the hold state the board will
+        be in once the job has succeeded, applied by the thread.
         """
         if self.ser is None:
             raise ValueError("the serial port is not open; see Status")
+        if moves and not self.holding:
+            raise ValueError(
+                "the motor is RELEASED, so this would step a disabled "
+                "driver: the aperture would stand still while the count "
+                "advanced, and the position would be wrong from then on. "
+                "SetHold(True) first, and then Home() -- the aperture may "
+                "have been turned by hand meanwhile. The board refuses it "
+                "too, with ERR nohold; it is checked here as well so that "
+                "the caller is told why")
         if self.get_state() == tango.DevState.MOVING:
             raise ValueError("already moving. The board would queue a second "
                              "command in its serial buffer and run it "
@@ -328,7 +383,7 @@ class MotorApertura(Device):
                              "usually means")
         if not legs:
             return
-        self.jobs.put((legs, what))
+        self.jobs.put((legs, what, reference, hold_after))
     # PROTECTED REGION END #    //  MotorApertura.class_variable
 
     # -----------------
@@ -446,9 +501,16 @@ class MotorApertura(Device):
         self.at_home = None
         self.at_end = None
         self.identity = ""
-        # The sketch enables the driver in setup(), and opening the port
-        # resets the board, so it is always holding by the time we get here.
+        # A default until the board is asked: read_board_position() below
+        # takes the hold state from its answer. Opening the port resets the
+        # board and the sketch enables the driver in setup(), so this is
+        # also what it will say -- but it is read rather than assumed,
+        # because during commissioning a serial terminal is the other thing
+        # that can have set it.
         self.holding = True
+        # Whether the motor has been let go since the count last had a
+        # physical reference. Cleared by Home() and Zero().
+        self.released_since_reference = False
 
         # An exception escaping init_device makes PyTango exit the whole
         # process, and the Starter cannot then bring it back. FAULT with the
@@ -598,7 +660,9 @@ class MotorApertura(Device):
         # PROTECTED REGION END #    //  MotorApertura.Settle
 
     @command(dtype_in='bool',
-             doc_in="True holds the motor, False releases it")
+             doc_in="True holds the motor, False releases it so the aperture "
+                    "can be turned by hand. Moves are refused while it is "
+                    "released, and the position needs a Home() afterwards")
     @DebugIt()
     def SetHold(self, argin):
         # PROTECTED REGION ID(MotorApertura.SetHold) ENABLED START #
@@ -638,9 +702,11 @@ class MotorApertura(Device):
             return "gave an unreadable protocol version: %r" % identity
         if version != PROTOCOL_VERSION:
             return ("speaks protocol version %d, this server speaks %d. "
-                    "Version 2 reversed the sign of the direction, so "
-                    "driving it would move the aperture the wrong way; "
-                    "reflash it" % (version, PROTOCOL_VERSION))
+                    "Version 2 reversed the sign of the direction, so a "
+                    "version 1 board moves the aperture the wrong way, and "
+                    "a version 2 board counts steps it never took if the "
+                    "motor is released while ENABLE is wired. Reflash it "
+                    "from firmware/" % (version, PROTOCOL_VERSION))
         name = parts[2] if len(parts) > 2 else ""
         if self.ExpectedIdentity and name != self.ExpectedIdentity:
             return ("is the %r aperture, not %r. The two boards are "
@@ -690,6 +756,14 @@ class MotorApertura(Device):
             raise ValueError("the position is not known, so there is nothing "
                              "worth saving. Home() or Zero() at a known "
                              "place first.")
+        if not self.holding:
+            # The number here is where the aperture was when the motor was
+            # let go, not where it is. Saving it would write that mistake
+            # into the database, where it outlives the session that made it.
+            raise ValueError("the motor is released, so this number is only "
+                             "where the aperture was before it was let go. "
+                             "SetHold(True) and Home(), or Zero() here if "
+                             "this spot is the reference.")
         if self.get_state() == tango.DevState.MOVING:
             raise ValueError("still moving; wait for it to stop before "
                              "calling this spot a preset")
@@ -710,7 +784,7 @@ class MotorApertura(Device):
         from the same side, so zero is repeatable on a mechanism with slack.
         """
         self.submit([("H", 0, float(self.HomeTimeout))],
-                    "Homing on the zero flag")
+                    "Homing on the zero flag", reference=True)
 
     def do_settle(self):
         """Take the slack up in the same direction a move would leave it.
@@ -734,23 +808,36 @@ class MotorApertura(Device):
         Released, the aperture can be turned by hand -- which is what you
         want while the coupling is being worked on, and exactly what you do
         not want otherwise, because nothing then counts the movement. The
-        board comes up holding.
+        board comes up holding, and refuses to move while it is not.
+
+        Worth doing between moves rather than only for maintenance: a
+        stepper holding at the driver's set current is a continuous heat
+        source bolted to the aperture mechanism, and that heat conducts
+        into the one thing whose alignment matters. Whether it can be let
+        go depends on the mechanism holding its position without current,
+        which is a thing to try by hand, not to assume.
+
+        This does not touch self.holding: the thread does that when the
+        board has answered, so Status is never written from a state the
+        board is not in yet.
         """
         hold = bool(hold)
         self.submit([("E1" if hold else "E0", 0, 0.0)],
-                    "Holding the motor" if hold else "Releasing the motor")
-        # submit() raises rather than queueing if it cannot, so by here the
-        # command is on its way. If it then fails, the state goes FAULT and
-        # Status carries that instead.
-        self.holding = hold
+                    "Holding the motor" if hold else "Releasing the motor",
+                    moves=False, hold_after=hold)
 
     def do_zero(self):
         """Call this spot zero, without looking for the flag.
 
         Home() is the better way once the flags are fitted: it finds a
         physical reference instead of trusting where someone left it.
+
+        Allowed while the motor is released, unlike a move, because this is
+        the command that MEANS "wherever it has ended up, call it zero" --
+        which is the way out after turning the shaft by hand.
         """
-        self.submit([("Z", 0, 0.0)], "Zeroing here")
+        self.submit([("Z", 0, 0.0)], "Zeroing here",
+                    moves=False, reference=True)
     # PROTECTED REGION END #    //  MotorApertura.protected_methods
 
 # ----------

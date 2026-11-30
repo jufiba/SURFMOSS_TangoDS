@@ -19,6 +19,12 @@ cannot do safely rather than doing something approximate. Specifically:
   a second move while one is running is refused -- the board would queue it
   in its 64-byte serial buffer and run it afterwards;
 
+  a move while the motor is released is refused at both ends, because the
+  step pulses would go out to a disabled driver: the aperture would stand
+  still while the count advanced. The board is believed about the hold
+  state too, so a terminal that released it behind this server's back is
+  noticed;
+
   a board that is the other aperture, or speaks the old protocol where the
   direction was reversed, is FAULT and not driven anyway. The two boards are
   identical CH340 clones and share a port name, so this is the only check
@@ -68,7 +74,7 @@ class StubSerial:
     something else, and one that stops answering mid-run.
     """
 
-    def __init__(self, identity="MotorApertura 2 contraste", position=0,
+    def __init__(self, identity="MotorApertura 3 contraste", position=0,
                  home_at=None, end_at=None):
         self.identity = identity
         self.position = position
@@ -130,15 +136,21 @@ class StubSerial:
         if text == "I":
             return self.identity
         if text == "?":
-            return "POS %d %d %d" % (self.position,
-                                     1 if self.at_home() else 0,
-                                     1 if self.at_end() else 0)
+            return "POS %d %d %d %d" % (self.position,
+                                        1 if self.at_home() else 0,
+                                        1 if self.at_end() else 0,
+                                        1 if self.holding else 0)
+        # Z is allowed while released: it is the command that declares a
+        # reference wherever the shaft was left.
         if text == "Z":
             self.position = 0
             return self._fields("OK", 0)
         if text in ("E0", "E1"):
             self.holding = text == "E1"
             return self._fields("OK", 0)
+        if text == "H" or (text and text[0] in "+-"):
+            if not self.holding:
+                return "ERR nohold"
         if text == "H":
             if self.home_at is None:
                 return "ERR nohome"
@@ -187,6 +199,7 @@ def build(module, tango, stub, **props):
             self.at_end = None
             self.identity = ""
             self.holding = True
+            self.released_since_reference = False
 
         def set_state(self, state):
             self.state = state
@@ -418,30 +431,89 @@ def main(argv):
     wait_idle(dev9)
     check("sent E0", port9.sent[-1], "E0")
     check("the board let go", port9.holding, False)
+    check("and the server knows it", dev9.holding, False)
     # The warning has to outlive the command that caused it: that state is
     # exactly when the position quietly stops meaning anything.
     check_true("status still warns once the command is over",
                "RELEASED" in dev9.statustext)
-    dev9.do_movesteps(10)
-    wait_idle(dev9)
-    check_true("and after the next move too",
-               "RELEASED" in dev9.statustext)
-    dev9.do_sethold(True)
-    wait_idle(dev9)
-    check("sent E1", port9.sent[-1], "E1")
-    check("holding again", port9.holding, True)
 
-    print("\nZero goes through the queue like a move")
+    print("\na move while released is refused, and nothing is sent")
+    port9.sent = []
+    for what, call in (("MoveSteps", lambda: dev9.do_movesteps(10)),
+                       ("GoToPreset", lambda: dev9.do_gotopreset(2)),
+                       ("Home", dev9.do_home),
+                       ("Settle", dev9.do_settle)):
+        try:
+            call()
+            check("%s refused" % what, False, True)
+        except ValueError as exc:
+            check_true("%-10s refused: released, and says what to do" % what,
+                       "RELEASED" in str(exc) and "SetHold(True)" in str(exc))
+    check("the board was never asked", port9.sent, [])
+    check("so the position is untouched", dev9.position, 600)
+
+    print("\nnor is a preset saved from a number that has stopped meaning it")
+    try:
+        dev9.do_savepreset(2)
+        check("SavePreset refused", False, True)
+    except ValueError as exc:
+        check_true("SavePreset refused", "released" in str(exc))
+    check("the property was not written", list(dev9.PresetPositions),
+          [0, 1000, 2000, 3000])
+
+    print("\nZero is allowed while released: it declares the reference")
     dev9.do_zero()
     wait_idle(dev9)
     check("sent Z", port9.sent[-1], "Z")
     check("position is zero", dev9.position, 0)
 
+    print("\nand re-holding warns that the count needs a reference again")
+    dev9.do_sethold(True)
+    wait_idle(dev9)
+    check("sent E1", port9.sent[-1], "E1")
+    check("holding again", port9.holding, True)
+    check("and the server knows it", dev9.holding, True)
+    dev9.released_since_reference = True     # as a release before Z left it
+    dev9.do_movesteps(10)
+    wait_idle(dev9)
+    check("the move now goes through", dev9.position, 10)
+    check_true("status says the count needs a Home()",
+               "Home()" in dev9.statustext)
+    dev9.do_home()                           # no flag fitted: ERR nohome
+    wait_idle(dev9)
+    check_true("a failed Home does not clear the warning",
+               dev9.released_since_reference)
+    dev9.do_zero()
+    wait_idle(dev9)
+    check("a reference clears it", dev9.released_since_reference, False)
+    check_true("and the warning is gone from Status",
+               "Home()" not in dev9.statustext)
+
+    print("\nthe board is believed about the hold state, not this end")
+    # Someone on a serial terminal types E0 behind the server's back: the
+    # board refuses the move, and the refusal path re-reads the truth.
+    port9.holding = False
+    dev9.do_movesteps(50)                    # the server thinks it may
+    wait_idle(dev9)
+    check("not a fault: the board declined", dev9.state, tango.DevState.ON)
+    check_true("status carries the board's reason",
+               "nohold" in dev9.statustext)
+    check("and the server has caught up", dev9.holding, False)
+    try:
+        dev9.do_movesteps(50)
+        check("the next move is refused here", False, True)
+    except ValueError:
+        check("the next move is refused here", True, True)
+
     print("\nthe wrong board is not driven")
     cases = (
         ("Motor Sputtering v2", "did not identify itself"),
         ("MotorApertura 1 contraste", "protocol version 1"),
-        ("MotorApertura 2 iluminacion", "is the 'iluminacion' aperture"),
+        # Version 2 is one of ours, and the direction is already right on
+        # it: it is refused because it would count steps it never took once
+        # the motor is released with ENABLE wired.
+        ("MotorApertura 2 contraste", "protocol version 2"),
+        ("MotorApertura 3 iluminacion", "is the 'iluminacion' aperture"),
         ("MotorApertura", "gave no protocol version"),
     )
     for identity, why in cases:
@@ -451,10 +523,10 @@ def main(argv):
         check_true("%-32s -> %s" % (identity, why), why in problem)
     right = build(module, tango, StubSerial(), ExpectedIdentity="contraste")
     check("the contrast board passes",
-          right.identity_problem("MotorApertura 2 contraste"), "")
+          right.identity_problem("MotorApertura 3 contraste"), "")
     check("and any name passes when none is expected",
           build(module, tango, StubSerial()).identity_problem(
-              "MotorApertura 2 iluminacion"), "")
+              "MotorApertura 3 iluminacion"), "")
 
     print("\nevery exchange carries a deadline")
     # A read with no timeout is how a device server stops answering at all.
