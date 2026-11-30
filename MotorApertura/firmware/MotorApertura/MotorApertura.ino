@@ -45,8 +45,19 @@
 // port name cannot tell them apart and a swapped cable would otherwise
 // drive the wrong aperture silently. The name goes in the identity line and
 // the device server refuses a board whose name is not the one it expects.
-// ONE EDIT HERE, AND A REFLASH, IS WHAT MAKES THE SECOND BOARD.
+//
+// DO NOT EDIT THIS TO FLASH THE OTHER BOARD. Pass the name on the command
+// line instead, so that what is in the repository never disagrees with
+// what is on a board:
+//
+//   arduino-cli compile ... \
+//     --build-property 'compiler.cpp.extra_flags=-DAPERTURE_NAME="iluminacion"'
+//
+// Editing it here and meaning to put it back is how the file ends up
+// saying "contraste" while the board in the rack answers "iluminacion".
+#ifndef APERTURE_NAME
 #define APERTURE_NAME "contraste"
+#endif
 #define FW_VERSION    2
 
 // --------------------------------------------------------------- pins --
@@ -60,9 +71,10 @@
 #define homePin     2
 #define endPin      3
 #else
-// Arduino Nano (ATmega328P), which only goes up to D13. D0 and D1 are the
-// USB serial, D13 carries the on-board LED and is toggled by the
-// bootloader, and A6/A7 are analogue inputs only and cannot drive anything.
+// Any ATmega328P board -- Nano or Uno, which take the same pins here --
+// going only up to D13. D0 and D1 are the USB serial, D13 carries the
+// on-board LED and is toggled by the bootloader, and on a Nano A6/A7 are
+// analogue inputs only and cannot drive anything.
 // D2 and D3 take the limit switches because they are the only pins on this
 // chip with an external interrupt -- not used as interrupts today, since
 // polling the pin between steps is plenty at 2.4 ms a step, but that is

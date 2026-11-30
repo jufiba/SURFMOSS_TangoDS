@@ -350,15 +350,39 @@ avrdude -c arduino -p atmega328p -P /dev/ttyUSB0 -b 115200 -D \
     -U flash:r:before.hex:i
 ```
 
-### Making the second board
+### Which aperture a board answers as
 
-Edit one line in `MotorApertura.ino`:
+The name is a compile-time `#define` with `contraste` as its default, and
+the other board is flashed by **passing the name on the command line**, not
+by editing the sketch:
 
-```c
-#define APERTURE_NAME "iluminacion"
+```bash
+BP=/tmp/build-ilum && rm -rf "$BP"
+arduino-cli compile -b arduino:avr:nano:cpu=atmega328 --build-path "$BP" \
+    --build-property 'compiler.cpp.extra_flags=-DAPERTURE_NAME="iluminacion"' \
+    MotorApertura/firmware/MotorApertura
+arduino-cli upload -v -b arduino:avr:nano:cpu=atmega328 -p /dev/ttyUSB0 \
+    --input-dir "$BP" MotorApertura/firmware/MotorApertura
 ```
 
-flash it, and set that device's `ExpectedIdentity` to match.
+Editing the `#define` and meaning to put it back is how the file ends up
+saying `contraste` while the board in the rack answers `iluminacion` — and
+this is the one value where the repository disagreeing with the hardware
+defeats the check that exists to catch a swapped cable.
+
+Check it landed before you unplug the board, either in the binary:
+
+```bash
+strings "$BP"/MotorApertura.ino.elf | grep -E 'contraste|iluminacion'
+```
+
+or by asking the board `I` once it is flashed. Then set that device's
+`ExpectedIdentity` to match.
+
+**Nano or Uno makes no difference to the firmware**: both are ATmega328P,
+with the same pins free and the same 1 KB of EEPROM. Only the upload differs
+— an Uno is `-b arduino:avr:uno`, and a board with the older bootloader
+needs `cpu=atmega328old` at 57600.
 
 ## Testing
 
