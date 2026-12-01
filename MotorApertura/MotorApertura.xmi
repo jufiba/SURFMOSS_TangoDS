@@ -1,21 +1,25 @@
 <?xml version="1.0" encoding="ASCII"?>
 <pogoDsl:PogoSystem xmi:version="2.0" xmlns:xmi="http://www.omg.org/XMI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:pogoDsl="http://www.esrf.fr/tango/pogo/PogoDsl">
   <classes name="MotorApertura" pogoRevision="9.4">
-    <description description="Stepper driving the LEEM aperture, through an Arduino with a DRV8825." title="MotorApertura" sourcePath="/home/juan/software/SURFMOSS_TangoDS/MotorApertura" language="PythonHL" filestogenerate="XMI   file,Code files,Python Package,Protected Regions" license="GPL" copyright="" hasMandatoryProperty="false" hasConcreteProperty="true" hasAbstractCommand="false" hasAbstractAttribute="false">
+    <description description="Stepper driving a LEEM aperture, through an Arduino with a DRV8825 and two Omron EE-SX770 slot sensors as limit switches." title="MotorApertura" sourcePath="/home/juan/software/SURFMOSS_TangoDS/MotorApertura" language="PythonHL" filestogenerate="XMI   file,Code files,Python Package,Protected Regions" license="GPL" copyright="" hasMandatoryProperty="false" hasConcreteProperty="true" hasAbstractCommand="false" hasAbstractAttribute="false">
       <inheritances classname="Device_Impl" sourcePath=""/>
       <identification contact="at gmail.com - juan.delafiguera" author="juan.delafiguera" emailDomain="gmail.com" classFamily="Motion" siteSpecific="" platform="All Platforms" bus="USB" manufacturer="Arduino" reference=""/>
     </description>
-    <deviceProperties name="SerialPort" description="The by-id path, not /dev/ttyACM0: the ACM number moves when the board is replugged, while the by-id name carries this board's own serial number.">
+    <deviceProperties name="SerialPort" description="The port. A CH340 clone reports no USB serial number of its own, so its by-id path does not identify the board and two of them collide. Use the by-path name, which identifies the physical socket, and rely on ExpectedIdentity to catch a board moved to another one.">
       <type xsi:type="pogoDsl:StringType"/>
       <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
-      <DefaultPropValue>/dev/serial/by-id/usb-Arduino__www.arduino.cc__0042_75833313633351D02011-if00</DefaultPropValue>
+      <DefaultPropValue>/dev/serial/by-path/pci-0000:08:00.3-usb-0:3:1.0-port0</DefaultPropValue>
+    </deviceProperties>
+    <deviceProperties name="ExpectedIdentity" description="Which aperture this device drives: the name the board prints in its identity line, e.g. 'contraste' or 'iluminacion'. SET THIS ON BOTH DEVICES. The two boards are indistinguishable by port name, so this is the only thing that catches a swapped cable.">
+      <type xsi:type="pogoDsl:StringType"/>
+      <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
     </deviceProperties>
     <deviceProperties name="Baudrate" description="">
       <type xsi:type="pogoDsl:IntType"/>
       <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
       <DefaultPropValue>9600</DefaultPropValue>
     </deviceProperties>
-    <deviceProperties name="MaxStepsPerMove" description="A single move larger than this is refused. There is no limit switch, so a mistyped MoveSteps(200000) would drive the aperture into its end stop.">
+    <deviceProperties name="MaxStepsPerMove" description="A single move larger than this is refused. The limit switches are the real protection; this catches a mistyped MoveSteps(200000) before it spends eight minutes grinding against a flag.">
       <type xsi:type="pogoDsl:IntType"/>
       <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
       <DefaultPropValue>20000</DefaultPropValue>
@@ -25,9 +29,27 @@
       <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
       <DefaultPropValue>200</DefaultPropValue>
     </deviceProperties>
+    <deviceProperties name="BacklashSteps" description="Slack in the mechanism, in steps. A move that runs inwards overshoots by this much and comes back, so every position is reached moving outwards -- the same direction homing arrives from -- and the slack never lands in the answer. 0 disables it.">
+      <type xsi:type="pogoDsl:IntType"/>
+      <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
+      <DefaultPropValue>0</DefaultPropValue>
+    </deviceProperties>
+    <deviceProperties name="HomeTimeout" description="Seconds to allow for Home(). It must cover the sketch's whole search: 40000 steps out at 2.4 ms, then a slow approach at 8 ms. Raise it here and in the sketch together.">
+      <type xsi:type="pogoDsl:IntType"/>
+      <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
+      <DefaultPropValue>180</DefaultPropValue>
+    </deviceProperties>
     <deviceProperties name="PresetPositions" description="The aperture's working positions, in steps, in order. Set with SavePreset or by hand in Jive.">
       <type xsi:type="pogoDsl:IntVectorType"/>
       <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
+    </deviceProperties>
+    <deviceProperties name="PresetNames" description="What each preset is, for Status and for whoever reads Jive. Preset 1 is the zero flag: the aperture out of the beam.">
+      <type xsi:type="pogoDsl:StringVectorType"/>
+      <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
+      <DefaultPropValue>sin apertura</DefaultPropValue>
+      <DefaultPropValue>apertura grande</DefaultPropValue>
+      <DefaultPropValue>apertura mediana</DefaultPropValue>
+      <DefaultPropValue>apertura pequena</DefaultPropValue>
     </deviceProperties>
     <commands name="State" description="This command gets the device state (stored in its device_state data member) and returns it to the caller." execMethod="dev_state" displayLevel="OPERATOR" polledPeriod="0">
       <argin description="none">
@@ -48,7 +70,7 @@
       <status abstract="true" inherited="true" concrete="true"/>
     </commands>
     <commands name="MoveSteps" description="" execMethod="move_steps" displayLevel="OPERATOR" polledPeriod="0">
-      <argin description="steps, signed: positive forward, negative back">
+      <argin description="steps, signed: positive drives the aperture IN, negative OUT towards the zero flag">
         <type xsi:type="pogoDsl:IntType"/>
       </argin>
       <argout description="">
@@ -74,6 +96,33 @@
       </argout>
       <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
     </commands>
+    <commands name="Home" description="" execMethod="home" displayLevel="OPERATOR" polledPeriod="0">
+      <argin description="">
+        <type xsi:type="pogoDsl:VoidType"/>
+      </argin>
+      <argout description="">
+        <type xsi:type="pogoDsl:VoidType"/>
+      </argout>
+      <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
+    </commands>
+    <commands name="Settle" description="" execMethod="settle" displayLevel="OPERATOR" polledPeriod="0">
+      <argin description="">
+        <type xsi:type="pogoDsl:VoidType"/>
+      </argin>
+      <argout description="">
+        <type xsi:type="pogoDsl:VoidType"/>
+      </argout>
+      <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
+    </commands>
+    <commands name="SetHold" description="" execMethod="set_hold" displayLevel="OPERATOR" polledPeriod="0">
+      <argin description="True holds the motor, False releases it">
+        <type xsi:type="pogoDsl:BooleanType"/>
+      </argin>
+      <argout description="">
+        <type xsi:type="pogoDsl:VoidType"/>
+      </argout>
+      <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
+    </commands>
     <commands name="Zero" description="" execMethod="zero" displayLevel="OPERATOR" polledPeriod="0">
       <argin description="">
         <type xsi:type="pogoDsl:VoidType"/>
@@ -91,13 +140,29 @@
       <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
       <properties description="Where the board says the aperture is. INVALID after a failed move, when it is no longer known." label="Position" unit="steps" standardUnit="" displayUnit="" format="" maxValue="" minValue="" maxAlarm="" minAlarm="" maxWarning="" minWarning="" deltaTime="" deltaValue=""/>
     </attributes>
-    <states name="ON" description="Idle, position known.">
+    <attributes name="AtHome" attType="Scalar" rwType="READ" displayLevel="OPERATOR" maxX="" maxY="" allocReadMember="true" isDynamic="false">
+      <dataType xsi:type="pogoDsl:BooleanType"/>
+      <changeEvent fire="false" libCheckCriteria="false"/>
+      <archiveEvent fire="false" libCheckCriteria="false"/>
+      <dataReadyEvent fire="false" libCheckCriteria="true"/>
+      <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
+      <properties description="The zero flag, as of the last answer from the board. True means the aperture is out of the beam, at the outer end." label="At home" unit="" standardUnit="" displayUnit="" format="" maxValue="" minValue="" maxAlarm="" minAlarm="" maxWarning="" minWarning="" deltaTime="" deltaValue=""/>
+    </attributes>
+    <attributes name="AtEnd" attType="Scalar" rwType="READ" displayLevel="OPERATOR" maxX="" maxY="" allocReadMember="true" isDynamic="false">
+      <dataType xsi:type="pogoDsl:BooleanType"/>
+      <changeEvent fire="false" libCheckCriteria="false"/>
+      <archiveEvent fire="false" libCheckCriteria="false"/>
+      <dataReadyEvent fire="false" libCheckCriteria="true"/>
+      <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
+      <properties description="The far flag, as of the last answer from the board." label="At end" unit="" standardUnit="" displayUnit="" format="" maxValue="" minValue="" maxAlarm="" minAlarm="" maxWarning="" minWarning="" deltaTime="" deltaValue=""/>
+    </attributes>
+    <states name="ON" description="Idle. The position is known, and a limit switch or a refused command is reported in Status.">
       <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
     </states>
     <states name="MOVING" description="A move is running on the board.">
       <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
     </states>
-    <states name="FAULT" description="The port or the board cannot be talked to, or a move went unanswered.">
+    <states name="FAULT" description="The port or the board cannot be talked to, the board is the wrong one, or a move went unanswered.">
       <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
     </states>
     <preferences docHome="./doc_html" makefileHome="/usr/share/pogo/preferences"/>
