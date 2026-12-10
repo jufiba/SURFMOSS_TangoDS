@@ -213,12 +213,157 @@ sent); `while (uview.ContinousAcquisition): pass` has no timeout and polls as
 fast as Tango allows; stopping a running camera waits a fixed 0.5 s before
 the throw-away image.
 
+### v3.13 — one place writes `macros.dat`
+
+`leemSetDailyFolder()` wrote the counter file with **three** fields
+(`prefix,dayfolder,exp`) where `leem_getfolder()` unpacks **four**
+(`wprefix,prefix,dayfolder,exp`). Calling it therefore left a file the next
+call could not read at all — every macro then died at
+
+```
+ValueError: not enough values to unpack (expected 4, got 3)
+```
+
+and the Windows prefix, which is what `SaveImageAsDAT` needs to tell UView
+where to write, was the field being dropped.
+
+It survived because nothing calls `leemSetDailyFolder()` automatically any
+more: `leem_makenextfolder_and_inc()` handles the day rollover itself, so the
+broken function is only reachable by hand. Its own copy of the same
+three-field write was harmless for a different reason — a correct four-field
+write overwrites it before that function returns.
+
+The real cause is that **four copies of this write existed in two different
+spellings**, which is how the two wrong ones went unnoticed. The layout now
+lives in exactly one function, `leem_setfolder(wprefix,prefix,dayfolder,exp)`,
+used by all four sites. Verified against a temporary counter file: the
+round-trip through `leemSetDailyFolder()` → `leem_getfolder()` now works and
+keeps the Windows prefix, a day rollover still restarts at `_000`, and the
+same check raises the `ValueError` above against the previous code.
+
+### v3.14 — one helper waits for an image, gently and out loud
+
+The `uview.AcquireSingleImage()` + `while (uview.ContinousAcquisition): pass`
+pair stood at **twelve** places, and the v3.12 note above had already listed
+it as untested. It was tested the hard way on 20-Nov-2026, when it wedged a
+live ARRES run. All twelve are now `leem_acquire_and_wait()`, which fixes
+three separate things that loop did:
+
+- **It asked as fast as CORBA and TCP allowed.** The read sends UView's
+  `aip` over its single socket, so the loop was a round trip per turn with
+  no pause at all. It now asks every `LEEM_POLL_IMAGE` (50 ms): about eight
+  questions per 400 ms exposure instead of one per round trip, for at most
+  50 ms of added latency per image. Whether that *also* stops UView wedging
+  is the open question — see "Known rough edges".
+- **It had no timeout**, so a wedged UView stopped a run silently and for
+  ever. It now prints a warning every `LEEM_WARN_IMAGE` (60 s) naming what
+  it is waiting for and what to do about it.
+- **It never polled `leem_checkstop()`**, so the GUI Stop button could not
+  interrupt a wait. CTRL-C could, having nothing to poll, but a GUI stop had
+  no way in. The sleep is `leem_abort.wait()`, as in `leemSequenceImages`
+  and the PID ramps, so a stop does not have to sit out the interval either.
+
+**The timeout deliberately does not give up.** Pressing *acquire* in UView
+unblocks the wait and the run carries on from exactly where it was, so
+turning a recoverable stall into a lost acquisition would be the worse
+outcome. The asymmetry is intended: the timeout never raises, a stop *you*
+ask for always does.
+
+`tools/test_leemmacros.py` is new and covers this against a stub tango
+module — the questions stay in single figures over an exposure, an image
+already finished costs one question and no sleep, the warning repeats
+without raising, and a stop interrupts the wait. It covers the v3.13
+counter file too, and needs no instrument, so unlike the device-server tests
+here it also runs on a laptop.
+
+### v3.15 — the macros log themselves
+
+`leem_log()` had **exactly one caller**: `LEEMgui.py`'s Run button. So the
+"log of every command" only ever saw GUI button presses, and nothing typed
+at the ipython prompt was recorded. ARRES is command line only —
+`leemARRESset()` asks for `input()` at the terminal — so an ARRES campaign
+produced no log at all. Counted on the share:
+
+```
+20261105  experiments=8   log=6 lines
+20261118  experiments=30  NO LOG
+20261119  experiments=32  NO LOG
+20261120  experiments=11  NO LOG
+20261121  experiments=27  NO LOG
+20261123  experiments=1   NO LOG
+```
+
+101 experiments, no line. Not a breakage: the day folders are `drwxrwxrwx`,
+`macros.dat` is well formed, and 5 November wrote fine — the function simply
+was not called. The macro mix is the tell: 5 November was all IMG and
+LEEMIV, while 19 and 21 November are the ARRES days.
+
+`leem_log_call()` now sits in each of the ten macros the GUI could run (the
+seven that take an experiment folder, plus the three PID ramps), and the
+call in `LEEMgui` is gone so a GUI run is not logged twice. Two details:
+
+- **The line is built from the caller's own arguments**, by reading the
+  calling frame, rather than a format string written out per macro. Twelve
+  copies of the image wait (v3.14) and four of the `macros.dat` write
+  (v3.13) are what this file keeps being bitten by; a format string per
+  macro would be ten more copies to drift from ten signatures. Long values
+  are put on one line and clipped, because `leemARRESrun`'s `b` is a 3×4
+  array whose `repr` spans several.
+- **`leem_log()` is told the folder number** instead of guessing it from the
+  counter file. That guess worked only because the GUI logged *before* the
+  acquisition took its folder; from inside the macro the counter has already
+  moved on, so it would now be one too high. A ramp, which takes no folder,
+  writes `---` in that column.
+
+### What is actually deployed, checked 23-Nov-2026
+
+The logs invited a wrong conclusion and it is worth recording, because the
+next person reading them will reach for it too. No line from 10 September to
+5 November carries the experiment number v3.11 added on 16 September:
+
+```
+2026-09-10 18:28:36  leemSaveSingleImage(...)
+2026-11-05 11:56:45  leemIVandObj(...)
+```
+
+That looks like proof the instrument is older than v3.11. It is not. Every
+log that exists predates the v3.12 update, because logging had already
+stopped when the GUI stopped being used — so there is no recent line to
+carry the number either way. Checking the machines themselves:
+
+| Where | What runs there | State on 23-Nov-2026 |
+|---|---|---|
+| `tvips` (WSL), `~/SURFMOSS_TangoDS` | the macros and the GUI | **v3.12**, plus one local commit |
+| `pi-laser`, via the shared root | `ElmitecLEEM2k`, `ElmitecUview` | **v3.12** (files 18-Nov), both servers restarted 23-Nov |
+
+So the macros and the device servers **are in step at v3.12** — which
+matters, because v3.12 was one change spanning both, and half of it would
+mean the servers raising at macros that do not expect it. Missing on the
+instrument are v3.13, v3.14 (the UView wait, the point of all this) and
+v3.15.
+
+⚠️ **`tvips` carries a commit that is not in this repository**: `8aad07c`,
+"go back to initial Start Voltage after measurement", made on the instrument
+on 23-Nov. It touches the same three functions this repository has been
+rewriting, so a plain `git pull` there would conflict. It is folded into
+v3.16 below; the deployment note is in `docs/deploy-leem.md`.
+
+See "The instrument runs its own copy" above: committing a change does
+nothing to the running instrument, and the instrument can commit things
+that never reach here.
+
 ## Invariants to preserve
 
-- **Never use `AcquireSingleImage()` plus a `while (uview.ContinousAcquisition)`
-  wait on a running camera.** The read means "acquisition in progress" and stays
-  `True` forever while continuous mode is on. That loop only terminates on a
-  stopped camera.
+- **Wait for an image with `leem_acquire_and_wait()`, never by hand.** Since
+  v3.14 it is the only place that triggers an image and waits for it, and it
+  carries the poll interval, the warning and the `leem_checkstop()` call. A
+  hand-written `while (uview.ContinousAcquisition): pass` loses all three,
+  which is exactly how the stall of 20-Nov-2026 was possible.
+- **Never wait for an image on a running camera**, through that helper or
+  otherwise. The read means "acquisition in progress" and stays `True`
+  forever while continuous mode is on, so the wait only terminates on a
+  stopped camera. Since v3.14 that mistake at least says so once a minute
+  instead of hanging in silence.
 - **Any function reachable from a GUI Run button must have an
   `except KeyboardInterrupt` handler** that leaves the camera in a sane state.
   Adding `leem_checkstop()` to a function whose cleanup is not in a handler makes
@@ -235,42 +380,37 @@ the throw-away image.
 
 ## Known rough edges
 
-- **The wait for each image has no deadline, and it has now bitten.** The
-  `while (uview.ContinousAcquisition): pass` idiom the v3.12 note above lists
-  as untested — twelve of them across the file — wedged a live ARRES run on
-  20-Nov-2026. UView had its `WaitForSingleObject failed 100000x in a row`
-  window up; the macro sat in that loop and the run stopped advancing
-  silently, and pressing *acquire* in UView by hand was what unblocked it.
-  ARRES meets it most often only because it chains the most images (nk × nE).
+- **UView can still wedge; v3.14 only makes it survivable.** The stall of
+  20-Nov-2026 is not cured, it is made visible and harmless: the macro now
+  says so once a minute and keeps waiting, and pressing *acquire* in UView
+  is still what unblocks it. Why UView gets into that state —
+  `WaitForSingleObject failed 100000x in a row` — is not understood. The
+  suspicion recorded in v3.14 is that the old busy-wait was helping to cause
+  it; if the wedge keeps happening at the same rate now that the polling is
+  ~50× gentler, that suspicion is wrong and the cause is elsewhere. **Worth
+  noting which way it goes.**
 
-  Worth suspecting, though not proven: `read_ContinousAcquisition` sends
-  `aip`, so with no sleep that loop is a CORBA round trip plus a TCP exchange
-  as fast as both allow, on the **single** UView socket — and the v2.8 note
-  above records `aip` and `AcquisitionInProgress` interfering on that very
-  socket once before. The loop may be contributing to the wedge, not merely
-  failing to survive it. A `sleep` inside it would cost nothing in
-  acquisition time and remove almost all of that traffic.
-
-  Until it is fixed, `tools/leem_acquisition_watchdog.py` mails when a run
-  stops writing data. It watches file mtimes, never UView, so it adds no
-  traffic to the instrument. Start it by hand alongside a long run:
+  `tools/leem_acquisition_watchdog.py` is what tells you from elsewhere: it
+  mails when a run stops writing data, watching file mtimes rather than
+  UView, so it adds no traffic to the instrument. Start it by hand alongside
+  a long run:
 
   ```bash
   python3 tools/leem_acquisition_watchdog.py --test-mail   # prove the mail path first
   python3 tools/leem_acquisition_watchdog.py --timeout 10
   ```
 
+  It registers the same `atexit` → `tango.ApiUtil.cleanup()` hook as v3.7:
+  on tvips, `--test-mail` sent its mail and then exited with a segmentation
+  fault, omniORB's client threads racing Python finalisation again. It does
+  not reproduce on wolframite, so it depends on the pytango build there, as
+  v3.7 already found.
+
   It is not automatic on purpose: a run that *finishes* also stops writing,
   and `ContinousAcquisition` cannot tell the two apart — it reads 1 both while
   acquiring an image and while the live view runs, which is what
   `leemARRESrun` leaves on when it ends.
 
-- **`leemSetDailyFolder()` writes `macros.dat` with the wrong number of
-  fields.** It writes three (`prefix,dayfolder,0`) where `leem_getfolder()`
-  unpacks four (`wprefix,prefix,dayfolder,exp`), so calling it by hand leaves
-  the counter file unreadable by the next call. The same three-field write
-  inside `leem_makenextfolder_and_inc()` is harmless, because a correct
-  four-field write overwrites it before that function returns.
 - The shebang is `#!/usr/bin/python` on a Python 3 file. Harmless while the file
   is imported or `%run`, but `./LEEMmacros.py` breaks where `/usr/bin/python` is
   Python 2 or absent.

@@ -2,6 +2,14 @@
 # LEEM Madrid Macros
 # Simple acquisition using tango device servers
 #
+# v3.16 23/11/2026 leemIV, leemIV_ROI and leemIVandObj put StartVoltage back where they found it when they finish, alongside the exposure, average and continuous acquisition they already restored. Written on the instrument as its own commit (8aad07c, 23/11/2026) and re-applied here, because it touches the same three functions v3.14 and v3.15 rewrote and would otherwise have been lost to a conflict -- or silently dropped -- at the next deployment. Note it reads and writes leem2k.StartVoltage directly rather than through leem_read(), so a LEEM2000 still ramping (ErrorCode -102) raises instead of being waited out; left as written, but see leem_read().
+#
+# v3.15 23/11/2026 The macros log themselves. leem_log() had exactly one caller, LEEMgui's Run button, so nothing typed at the prompt was ever recorded -- and ARRES, being command line only (leemARRESset uses input()), was never recorded at all: 101 experiments between 18 and 23 November left no log line, while 5 November logged 6 of its 8. New leem_log_call() now goes in each of the ten macros the GUI could run (the seven that take an experiment folder, plus the three PID ramps), and the call in LEEMgui is gone so a GUI run is not logged twice. It builds the line from the caller's own arguments instead of a format string per macro, so it cannot drift from the signature. leem_log() is told the folder number rather than guessing it from the counter file: that guess only worked because the GUI logged before the acquisition took its folder, and would now be one too high. Something with no folder of its own, a ramp, logs --- in that column. Found because the log for the recent ARRES days was missing. (A first reading of those logs suggested the instrument was running something older than v3.11, since no line carries the experiment number v3.11 added; checking the instrument itself showed otherwise -- the logs simply all predate the v3.12 update, because logging had stopped when the GUI stopped being used.)
+#
+# v3.14 20/11/2026 New leem_acquire_and_wait(), replacing the bare "uview.AcquireSingleImage(); while (uview.ContinousAcquisition): pass" at twelve places. That loop asked as fast as CORBA and TCP allowed, on UView's single socket, which may well have been helping to wedge UView rather than merely failing to survive it (ElmitecUview's aip and AcquisitionInProgress interfered on that socket once before, see v2.8). It now asks every LEEM_POLL_IMAGE (50 ms): about eight questions per 400 ms exposure instead of one per round trip, for at most 50 ms of added latency per image. It also says so every LEEM_WARN_IMAGE (60 s) while an image does not arrive, where before a wedged UView stopped a run silently and for ever -- it does NOT give up, because pressing acquire in UView unblocks it and the run carries on, so losing the acquisition would be worse than the stall; tools/leem_acquisition_watchdog.py is what tells you from elsewhere. And it polls leem_checkstop() through leem_abort.wait(), so the GUI Stop button can now interrupt a wait: CTRL-C always could, but a GUI stop had nothing to poll. New tools/test_leemmacros.py covers the wait and the v3.13 counter file against a stub tango, no instrument needed.
+#
+# v3.13 20/11/2026 leemSetDailyFolder() wrote macros.dat with three fields (prefix,dayfolder,exp) where leem_getfolder() unpacks four, so calling it left a counter file the next call could not read: every macro then died on "not enough values to unpack". The same three-field write inside leem_makenextfolder_and_inc() was harmless only because a correct four-field write overwrote it before that function returned. There were four copies of this write in two spellings, which is how the two wrong ones survived, so the layout now lives in one place: new leem_setfolder(wprefix,prefix,dayfolder,exp), used by all four.
+#
 # v3.12 16/11/2026 ARRES fixes, and the macros cope with ElmitecLEEM2k/ElmitecUview now raising on error replies (same change). leemARRESrun: a two-row b (one direction) crashed on "if (len(b>2))", always true, before reaching its own one-direction exit; CTRL-C or an error now puts the deflectors back at normal incidence and the camera back as it was (it had no handler), and the partial data and plots are still written. The two directions share one helper, and scipy's interp1d is gone (plain linear interpolation, same values). leemARRESset printed b[1] as endpoint 2, and its "b>200 -> 0" loop is removed: it only covered b[0] and three deflectors, and zeroed real values above 200 mA. New leem_read() retries a value while LEEM2000 answers ErrorCode -102 (ramping), and leemReadDeflection takes ErrorCode -101 on the image equalizers as 0 with a warning. leem_savesettings writes "unreadable (...)" for a module it cannot read instead of failing the acquisition. New leem_savedat() prints a warning when UView does not save an image, which every macro skipped silently. New leem_energies() for leemIV, leemIV_ROI and leemIVandObj: numpy.arange and frange() stepped in floating point and often took one point too many or too few (leemIV(0,0.2,0.1) took four images, the last at 0.3).
 #
 # v3.11 16/09/2026 leem_log() now stamps each line with the day's %03d experiment
@@ -63,11 +71,12 @@
 #
 # Juan de la Figuera juan.delafiguera@gmail.com
 
-__version__ = "3.12"
+__version__ = "3.16"
 
 from datetime import date
 import tango
 import os
+import sys
 import numpy
 import time
 import threading
@@ -95,6 +104,65 @@ def leem_checkstop():
     """ Raise KeyboardInterrupt if a stop has been requested from the GUI. """
     if leem_abort.is_set():
         raise KeyboardInterrupt
+
+# Seconds between asking UView whether the image is ready. Until v3.14 this
+# was effectively zero: a bare "while (uview.ContinousAcquisition): pass",
+# where every turn is a CORBA round trip plus a TCP exchange on UView's
+# single socket, as fast as both allow. At 50 ms a 400 ms exposure costs
+# about eight questions instead of several hundred, for at most 50 ms of
+# added latency per image.
+LEEM_POLL_IMAGE=0.05
+
+# Seconds without the image arriving before saying so, and again every
+# LEEM_WARN_IMAGE after that.
+LEEM_WARN_IMAGE=60.0
+
+def leem_acquire_and_wait(what=""):
+    """ Trigger one image and wait for UView to finish it.
+
+    Replaces the bare
+
+        uview.AcquireSingleImage()
+        while (uview.ContinousAcquisition):
+            pass
+
+    which stood at twelve places. Three things that loop did not do:
+
+    - it asked as fast as CORBA and TCP allowed, on UView's single socket;
+    - it had no timeout, so a wedged UView -- its "WaitForSingleObject failed
+      100000x in a row" window -- stopped a run silently and for ever, as
+      happened to an ARRES run on 20-Nov-2026;
+    - it never polled leem_checkstop(), so the GUI Stop button could not
+      interrupt it. CTRL-C could, having nothing to poll, but a GUI stop had
+      no way in.
+
+    The wait is deliberately unbounded. It warns and keeps waiting rather
+    than raising, because pressing *acquire* in UView by hand unblocks it
+    and the run then carries on from where it was: turning a recoverable
+    stall into a lost acquisition would be worse than the stall.
+    tools/leem_acquisition_watchdog.py is what tells you from elsewhere. A
+    stop you ask for does raise, through leem_checkstop(), as everywhere
+    else.
+
+    BEWARE the v2.9 invariant: on a *running* camera this never returns,
+    because the read is UView's "aip" and a running camera is always
+    acquiring. That used to hang in silence; it now says so once a minute.
+    """
+    uview.AcquireSingleImage()
+    started=time.monotonic()
+    warned=0
+    while (uview.ContinousAcquisition):
+        # wait() rather than sleep() so a GUI stop does not have to sit out
+        # the interval, as in leemSequenceImages and the PID ramps.
+        leem_abort.wait(LEEM_POLL_IMAGE)
+        leem_checkstop()
+        waited=time.monotonic()-started
+        if (waited>=LEEM_WARN_IMAGE*(warned+1)):
+            warned+=1
+            print("WARNING: %.0f s waiting for UView to finish the image%s. "
+                  "Still waiting, nothing is lost. If UView shows "
+                  "'WaitForSingleObject failed', press acquire there to "
+                  "unblock it."%(waited," ("+what+")" if what else ""))
 
 def gui():
     """ Open the acquisition GUI. Imported lazily so that a plain command line
@@ -151,12 +219,23 @@ def leemSetDailyFolder():
     if not os.path.exists(dayname):
         os.mkdir(dayname)
         print("Directory "+dayname+" Created ")
-        f=open(counter_filename,"w")
-        f.write(prefix+","+dayfolder+",0")
-        f.close()
+        leem_setfolder(wprefix,prefix,dayfolder,0)
     else:
         print("Dayfolder "+dayname+" exists. Doing nothing.")
     
+def leem_setfolder(wprefix,prefix,dayfolder,exp):
+    """ Write the counter file. The only place that knows its layout.
+
+    It has to stay in step with leem_getfolder(), which unpacks four fields,
+    and that is exactly what went wrong while there were four copies of this
+    write in two different spellings: leemSetDailyFolder() wrote three
+    (prefix,dayfolder,exp), leaving a counter file the next leem_getfolder()
+    could not unpack at all.
+    """
+    f=open(counter_filename,"w")
+    f.write("%s,%s,%s,%d"%(wprefix,prefix,dayfolder,int(exp)))
+    f.close()
+
 def leem_getfolder():
     if not os.path.exists(counter_filename):
         raise RuntimeError("no counter file at %s (run leemSetDailyFolder() "
@@ -176,9 +255,7 @@ def leem_makenextfolder_and_inc():
     if not os.path.exists(dayname):
         os.mkdir(dayname)
         print("Directory "+dayname+" Created ")
-        f=open(counter_filename,"w")
-        f.write(prefix+","+dayfolder+",0")
-        f.close()
+        leem_setfolder(wprefix,prefix,dayfolder,0)
         exp=0
     full=prefix+"/"+dayfolder+"/"+dayfolder+"_%03d"%exp
     wfull=wprefix+"/"+dayfolder+"/"+dayfolder+"_%03d"%exp
@@ -189,39 +266,80 @@ def leem_makenextfolder_and_inc():
     else:
         print("Directory "+full+" already exists")
     exp+=1
-    f=open(counter_filename,"w")
-    f.write(wprefix+","+prefix+","+dayfolder+","+str(exp))
-    f.close()
+    leem_setfolder(wprefix,prefix,dayfolder,exp)
     return(wfull,full,name)
 
-def leem_log(command):
+def leem_log(command,name=None):
     """ Append one timestamped line to <dayfolder>/<YYYYMMDD>_commands.log, so
-    the day folder next to the data keeps a record of every acquisition the GUI
-    launched. Each line is stamped with the same %03d experiment counter that
-    names the folder leem_makenextfolder_and_inc() is about to create for this
-    run, so a line can be matched to the folder it produced. Never raises: a
-    logging failure must not abort an acquisition. """
+    the day folder next to the data keeps a record of every acquisition run
+    that day, whoever launched it.
+
+    `name` is the %03d of the experiment folder the run was given, so a line
+    can be matched to the data it produced; None, for something that makes no
+    folder such as a PID ramp, writes --- in that column instead. Until v3.15
+    this function guessed the number from the counter file instead of being
+    told, which only worked because the GUI logged *before* the acquisition
+    took its folder.
+
+    Never raises: a logging failure must not abort an acquisition.
+    """
     try:
         (wprefix,prefix,dayfolder,exp)=leem_getfolder()
         today=date.today()
         dayfolder="%04d%02d%02d"%(today.year,today.month,today.day)
         dayname=prefix+"/"+dayfolder
         if not os.path.exists(dayname):
-            # First run of the day may be logged before the acquisition makes
-            # the folder; mirror leem_makenextfolder_and_inc so the day still
-            # starts at _000. exp itself came from *yesterday's* line of
-            # counter_filename above, so it must be reset here too, or the
-            # first log line of the day would carry yesterday's leftover
-            # count instead of the 000 the folder is about to get.
+            # Something that makes no folder can be the first thing of the
+            # day. Create it the way leem_makenextfolder_and_inc would, and
+            # reset the counter with it, so the first acquisition after this
+            # still gets _000 rather than yesterday's leftover number.
             os.mkdir(dayname)
-            f=open(counter_filename,"w")
-            f.write(wprefix+","+prefix+","+dayfolder+",0")
-            f.close()
-            exp=0
+            leem_setfolder(wprefix,prefix,dayfolder,0)
         stamp=time.strftime("%Y-%m-%d %H:%M:%S")
         f=open(dayname+"/"+dayfolder+"_commands.log","a")
-        f.write(stamp+"  %03d  "%exp+command+"\n")
+        f.write(stamp+"  "+(name if name else "---")+"  "+command+"\n")
         f.close()
+    except Exception:
+        pass
+
+def _leem_log_value(value):
+    """ One argument of a logged call, on one line and short enough to read.
+    leemARRESrun's b is a 3x4 numpy array whose repr runs over several. """
+    try:
+        if isinstance(value,float):
+            return "%g"%value
+        text=repr(value)
+    except Exception:
+        return "<unprintable>"
+    text=" ".join(text.split())
+    if (len(text)>80):
+        text=text[:77]+"..."
+    return text
+
+def leem_log_call(name=None):
+    """ Log the acquisition the calling macro was asked to do.
+
+    Called from inside each macro rather than from the GUI, so a run is
+    recorded wherever it was launched from. Until v3.15 the only caller was
+    the GUI's Run button, which meant nothing typed at the prompt was ever
+    logged -- and ARRES, being command line only, was never logged at all.
+    101 experiments between 18 and 23 November produced no log line.
+
+    The line is built from the caller's own arguments rather than a
+    hand-written format string per macro, so it cannot drift from the
+    signature. This file has been bitten twice by copies of one thing
+    drifting apart: macros.dat written four ways (v3.13) and the image wait
+    written twelve (v3.14).
+    """
+    try:
+        frame=sys._getframe(1)
+        code=frame.f_code
+        parts=[]
+        for argname in code.co_varnames[:code.co_argcount]:
+            if argname in frame.f_locals:
+                parts.append("%s=%s"%(argname,
+                                      _leem_log_value(frame.f_locals[argname])))
+        leem_log("%s(%s)"%(code.co_name,", ".join(parts)),name)
     except Exception:
         pass
 
@@ -274,6 +392,7 @@ def leemSaveSingleImage(exp=None,avg=None):
     BEWARE: 1 average means sliding average
     """
     (wfull,full,name)=leem_makenextfolder_and_inc()
+    leem_log_call(name)
     expname="IMG"+name
     oldExposure=uview.Exposure
     oldAverage=uview.Average
@@ -287,12 +406,8 @@ def leemSaveSingleImage(exp=None,avg=None):
         time.sleep(0.5)
         uview.Exposure=exp
         uview.Average=avg
-        uview.AcquireSingleImage() # Throw one away
-        while (uview.ContinousAcquisition):
-            pass
-        uview.AcquireSingleImage()
-        while (uview.ContinousAcquisition):
-            pass
+        leem_acquire_and_wait("throw-away")
+        leem_acquire_and_wait()
     else:
         # Exposure already correct, so keep the camera running and grab the
         # frame it has. BEWARE: with the camera running, ContinousAcquisition
@@ -324,6 +439,7 @@ def leemSequenceImages(exp=None,avg=None,n=-1,delay=1.0):
     BEWARE: 1 average means sliding average
     """
     (wfull,full,name)=leem_makenextfolder_and_inc()
+    leem_log_call(name)
     expname="SEQ"+name
     oldExposure=uview.Exposure
     oldAverage=uview.Average
@@ -383,6 +499,7 @@ def leemIV(E0,Ef,dE,exp=400.0,avg=0,repeat=False):
     BEWARE: 1 average means sliding average
     """
     (wfull,full,name)=leem_makenextfolder_and_inc()
+    leem_log_call(name)
     initialSV=leem2k.StartVoltage
     expname="LEEMIV"+name
     oldExposure=uview.Exposure
@@ -399,9 +516,7 @@ def leemIV(E0,Ef,dE,exp=400.0,avg=0,repeat=False):
     f=open(full+"/LOG.txt","w")
     f.write("# Image number  Energy (eV) time\n")
 
-    uview.AcquireSingleImage() # Throw one away
-    while (uview.ContinousAcquisition):
-        pass
+    leem_acquire_and_wait("throw-away")
     a=0
     try:
         while (True):
@@ -413,9 +528,7 @@ def leemIV(E0,Ef,dE,exp=400.0,avg=0,repeat=False):
                 timenow=time.strftime("%c", t)
                 print("Image %d Energy %f Time %s"%(a,float(i),timenow))
                 f.write("%d %f %s\n"%(a,float(i),timenow))
-                uview.AcquireSingleImage()
-                while (uview.ContinousAcquisition):
-                    pass
+                leem_acquire_and_wait()
                 savename=expname+"_%05d"%a
                 if leem_savedat(wfull,savename):
                     print("Saved %s"%savename)
@@ -441,6 +554,7 @@ def leemIV_ROI(E0,Ef,dE,exp=400.0,avg=0,repeat=False,roi=1,saveImage=False):
     BEWARE: 1 average means sliding average
     """
     (wfull,full,name)=leem_makenextfolder_and_inc()
+    leem_log_call(name)
     initialSV=leem2k.StartVoltage
     expname="LEEMIV"+name
     oldExposure=uview.Exposure
@@ -455,9 +569,7 @@ def leemIV_ROI(E0,Ef,dE,exp=400.0,avg=0,repeat=False,roi=1,saveImage=False):
     uview.Average=avg
     leem_savesettings(full+"/"+expname+".txt")
     f=open(full+"/LOG.txt","w")
-    uview.AcquireSingleImage() # Throw one away
-    while (uview.ContinousAcquisition):
-        pass
+    leem_acquire_and_wait("throw-away")
     f.write("# Image number  Energy (eV) ROI1 (arb.u.) time\n")
     a=0
     fig=Figure()
@@ -476,9 +588,7 @@ def leemIV_ROI(E0,Ef,dE,exp=400.0,avg=0,repeat=False,roi=1,saveImage=False):
             for i in e:
                 leem_checkstop()
                 leem2k.StartVoltage=i
-                uview.AcquireSingleImage()
-                while (uview.ContinousAcquisition):
-                    pass
+                leem_acquire_and_wait()
                 rois[k]=float(uview.IntensityROI1)
                 if (roi==2):
                     rois2[k]=float(uview.IntensityROI2)
@@ -523,8 +633,9 @@ def leemIVandObj(E0,Ef,dE,startObj,endObj, exp=400.0,avg=0):
     BEWARE: 1 average means sliding average
     """
     (wfull,full,name)=leem_makenextfolder_and_inc()
-    expname="LEEMIV"+name
+    leem_log_call(name)
     initialSV=leem2k.StartVoltage
+    expname="LEEMIV"+name
     oldExposure=uview.Exposure
     oldAverage=uview.Average
     if exp is None:
@@ -536,9 +647,7 @@ def leemIVandObj(E0,Ef,dE,startObj,endObj, exp=400.0,avg=0):
     uview.Exposure=exp
     uview.Average=avg
     leem_savesettings(full+"/"+expname+".txt")
-    uview.AcquireSingleImage() # Throw one away
-    while (uview.ContinousAcquisition):
-        pass
+    leem_acquire_and_wait("throw-away")
     f=open(full+"/LOG.txt","w")
     f.write("# Image number  Energy (eV) Objective (mA)\n")
     e=leem_energies(E0,Ef,dE)
@@ -550,9 +659,7 @@ def leemIVandObj(E0,Ef,dE,startObj,endObj, exp=400.0,avg=0):
             leem2k.Objective=float((endObj-startObj)*(float(i)-E0)/(Ef-E0)+startObj)
             print("Image %d Energy %f Objective %f"%(a,float(i),float((endObj-startObj)*(float(i)-E0)/(Ef-E0)+startObj)))
             f.write("%d %f %f\n"%(a,float(i),float((endObj-startObj)*(float(i)-E0)/(Ef-E0)+startObj)))
-            uview.AcquireSingleImage()
-            while (uview.ContinousAcquisition):
-                pass
+            leem_acquire_and_wait()
             #uview.SaveImageAsPNG(expname)
             savename=expname+"_%05d"%a
             if leem_savedat(wfull,savename):
@@ -593,6 +700,7 @@ def pidRampTo(pid,final,step=1.0,time_step=1.0,pressure_limit=1):
 def leemRampTemperatureROI(temp, step=1.0, time_step=1.0, exp=100, avg=0, saveImage=False):
     """ leemRampTemperatureROI( temp, temp_step=1.0, time_step=1.0, exposure=100, average=0, saveimage=False)"""
     (wfull,full,name)=leem_makenextfolder_and_inc()
+    leem_log_call(name)
     expname="TEMPRAMP"+name
     start=leem_pid.SetPoint
     oldExposure=uview.Exposure
@@ -607,9 +715,7 @@ def leemRampTemperatureROI(temp, step=1.0, time_step=1.0, exp=100, avg=0, saveIm
     uview.Average=avg
     leem_savesettings(full+"/"+expname+".txt")
     f=open(full+"/LOG.txt","w")
-    uview.AcquireSingleImage() # Throw one away
-    while (uview.ContinousAcquisition):
-        pass
+    leem_acquire_and_wait("throw-away")
     f.write("# Image number Temp SetTemp ROI time\n")
     if (start>temp):
         r=numpy.arange(start,temp,-step)
@@ -623,9 +729,7 @@ def leemRampTemperatureROI(temp, step=1.0, time_step=1.0, exp=100, avg=0, saveIm
             print("Going to %f"%a)
             leem_abort.wait(time_step)
             temp=leem2k.SampleTemperature
-            uview.AcquireSingleImage()
-            while (uview.ContinousAcquisition):
-                pass
+            leem_acquire_and_wait()
             roi=float(uview.IntensityROI1)
             t=time.localtime()
             timenow=time.strftime("%c", t)
@@ -652,6 +756,7 @@ def leemRampTemperatureTo(temp,temp_step=1.0,time_step=1.0,pressure_limit=1):
         temp_step: temperature change per step (default 1C)
         time_step: waiting time per step (default 1s)
         pressure_limit: if pressure above the limit, will wait (default 1, no limit) """ 
+    leem_log_call()
     pidRampTo(leem_pid,temp,temp_step,time_step,pressure_limit)
     
 def doser1RampPowerTo(power,power_step=1.0,time_step=1.0,pressure_limit=1):
@@ -663,6 +768,7 @@ def doser1RampPowerTo(power,power_step=1.0,time_step=1.0,pressure_limit=1):
         time_step: waiting time per step (default 1s)
         pressure_limit: if pressure above the limit, will wait (default 1, no limit) """ 
     #pid=tango.DeviceProxy("leem/power/doser1_pid")
+    leem_log_call()
     pidRampTo(doser1_pid,power,power_step,time_step,pressure_limit)
 
 def doser2RampPowerTo(power,power_step=1.0,time_step=1.0,pressure_limit=1):
@@ -674,6 +780,7 @@ def doser2RampPowerTo(power,power_step=1.0,time_step=1.0,pressure_limit=1):
         time_step: waiting time per step (default 1s)
         pressure_limit: if pressure above the limit, will wait (default 1, no limit) """ 
     #pid=tango.DeviceProxy("leem/power/doser1_pid")
+    leem_log_call()
     pidRampTo(doser2_pid,power,power_step,time_step,pressure_limit)
 
 def leem_read(attr, fault_as_zero=False):
@@ -744,9 +851,7 @@ def _leem_arres_direction(wfull,full,expname,d,b0,b1,e,k,result,flip):
                 leem2k.StartVoltage=float(i)
                 t=time.localtime()
                 timenow=time.strftime("%c", t)
-                uview.AcquireSingleImage()
-                while (uview.ContinousAcquisition):
-                    pass
+                leem_acquire_and_wait()
                 savename=expname+"_%d_%05d"%(d,a)
                 if leem_savedat(wfull,savename):
                     print("%s %f %f "%(savename,j,i))
@@ -777,6 +882,7 @@ def leemARRESrun(E0,Ef,nE,nk,b,exp=400,avg=0,):
     """
     b=numpy.asarray(b,dtype=float)
     (wfull,full,name)=leem_makenextfolder_and_inc()
+    leem_log_call(name)
     expname="ARRES"+name
     oldExposure=uview.Exposure
     oldAverage=uview.Average
@@ -791,9 +897,7 @@ def leemARRESrun(E0,Ef,nE,nk,b,exp=400,avg=0,):
         uview.Exposure=exp
         uview.Average=avg
         leem_savesettings(full+"/"+expname+".txt")
-        uview.AcquireSingleImage() # Throw one away
-        while (uview.ContinousAcquisition):
-            pass
+        leem_acquire_and_wait("throw-away")
 
         f=open(full+"/"+expname+"_deflection.txt","w")
         f.write("Normal Incidence condition IDX %f IDY %f IEX %f IEY %f \n"%(b[0,0],b[0,1],b[0,2],b[0,3]))
