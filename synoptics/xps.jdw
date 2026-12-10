@@ -2,16 +2,16 @@ JDFile v11 {
   Global {
   }
   JDLabel {
-    summit:111,20,703,84
-    origin:164,33
+    summit:110,19,538,84
+    origin:163,32
     lineWidth:0
     name:"Label"
     font:"Dialog",0,51
-    text:"XPS Status"
+    text:"XPS/Specs Status"
   }
   JDSwingObject {
-    summit:295,184,803,288
-    origin:473,209
+    summit:210,91,626,195
+    origin:388,116
     fillStyle:1
     lineWidth:0
     name:"xps/vacuum/ionpump/Pressure"
@@ -34,16 +34,16 @@ JDFile v11 {
     text:"Ion pump"
   }
   JDLabel {
-    summit:498,589,637,624
-    origin:543,602
+    summit:400,349,539,384
+    origin:445,362
     lineWidth:0
     name:"Label"
     font:"Dialog",0,33
     text:"X-ray gun"
   }
   JDSwingObject {
-    summit:508,618,795,712
-    origin:630,642
+    summit:285,363,572,457
+    origin:407,387
     fillStyle:1
     lineWidth:0
     name:"xps/safety/water/channel0"
@@ -58,8 +58,8 @@ JDFile v11 {
     font:"Dialog",0,44
   }
   JDSwingObject {
-    summit:201,710,450,749
-    origin:267,732
+    summit:36,417,254,456
+    origin:102,439
     foreground:51,51,51
     background:238,238,238
     fillStyle:1
@@ -72,52 +72,20 @@ JDFile v11 {
     font:"Dialog",1,29
     border:3
   }
-  JDSwingObject {
-    summit:1159,838,1440,891
-    origin:1392,881
-    fillStyle:1
-    lineWidth:0
-    name:"xps/safety/Hygrometer/humidity"
-    extensions:{
-      unitVisible:"true"
-      userFormat:""
-      alarmEnabled:"true"
-      validBackground:"0,255,0"
-      invalidText:"-----"
-    }
-    className:"fr.esrf.tangoatk.widget.attribute.SimpleScalarViewer"
-    font:"Dialog",0,44
-  }
-  JDLabel {
-    summit:673,835,1151,900
-    origin:902,847
-    lineWidth:0
-    name:"Label"
-    font:"Dialog",0,33
-    text:"Room Humidity"
-  }
-  JDLabel {
-    summit:306,49,436,84
-    origin:349,62
-    lineWidth:0
-    name:"Label"
-    font:"Dialog",0,33
-    text:"Pressure"
-  }
   JDRoundRectangle {
-    summit:112,455,821,797
-    origin:281,670
+    summit:14,215,653,484
+    origin:183,430
     name:"RoundRectangle"
   }
   JDBar {
-    summit:55,254,239,289
-    origin:189,263
+    summit:46,165,191,200
+    origin:180,174
     fillStyle:1
     name:"xps/vacuum/ionpump/State"
   }
   JDLabel {
-    summit:860,23,1417,124
-    origin:1029,36
+    summit:-14,519,346,620
+    origin:155,532
     lineWidth:0
     name:"Label"
     font:"Dialog",0,41
@@ -125,8 +93,8 @@ JDFile v11 {
          "Turbo Pump"
   }
   JDSwingObject {
-    summit:1093,225,1371,294
-    origin:1324,250
+    summit:219,623,497,692
+    origin:450,648
     fillStyle:1
     lineWidth:0
     name:"xps/vacuum/turboPCH/ActualSpeed"
@@ -141,22 +109,22 @@ JDFile v11 {
     font:"Dialog",0,44
   }
   JDLabel {
-    summit:969,347,1065,382
-    origin:1013,360
+    summit:95,745,191,780
+    origin:139,758
     lineWidth:0
     name:"Label"
     font:"Dialog",0,33
     text:"Speed"
   }
   JDBar {
-    summit:1004,142,1276,162
-    origin:1040,137
+    summit:357,553,473,573
+    origin:393,548
     fillStyle:1
     name:"xps/vacuum/turboPCH/State"
   }
   JDSwingObject {
-    summit:1096,326,1370,397
-    origin:1322,350
+    summit:222,724,496,795
+    origin:448,748
     fillStyle:1
     lineWidth:0
     name:"xps/vacuum/turboPCH/Power"
@@ -171,8 +139,8 @@ JDFile v11 {
     font:"Dialog",0,44
   }
   JDSwingObject {
-    summit:1030,427,1292,466
-    origin:1096,438
+    summit:50,822,223,861
+    origin:116,833
     foreground:51,51,51
     background:238,238,238
     fillStyle:1
@@ -186,8 +154,8 @@ JDFile v11 {
     border:3
   }
   JDSwingObject {
-    summit:1033,495,1295,533
-    origin:1099,505
+    summit:273,823,494,861
+    origin:298,833
     foreground:51,51,51
     background:238,238,238
     fillStyle:1
@@ -201,67 +169,67 @@ JDFile v11 {
     border:3
   }
   JDRoundRectangle {
-    summit:851,0,1422,559
-    origin:1097,369
+    summit:13,496,656,888
+    origin:222,865
     name:"RoundRectangle"
   }
   JDLabel {
-    summit:863,238,1070,284
-    origin:896,251
+    summit:13,634,220,680
+    origin:46,647
     lineWidth:0
     name:"Label"
     font:"Dialog",0,35
     text:"Speed"
   }
   JDLabel {
-    summit:867,336,1080,382
-    origin:900,349
+    summit:12,734,225,780
+    origin:45,747
     lineWidth:0
     name:"Label"
     font:"Dialog",0,35
     text:"Power"
   }
   JDLabel {
-    summit:0,191,274,237
-    origin:122,204
+    summit:-23,113,251,159
+    origin:99,126
     lineWidth:0
     name:"Label"
     font:"Dialog",0,35
     text:"Ion Pump"
   }
   JDLabel {
-    summit:145,474,532,519
-    origin:178,487
+    summit:47,234,434,279
+    origin:80,247
     lineWidth:0
     name:"Label"
     font:"Dialog",0,35
     text:"X-ray Gun & Cooling"
   }
   JDLabel {
-    summit:127,642,473,688
-    origin:289,655
+    summit:-33,365,313,411
+    origin:129,378
     lineWidth:0
     name:"Label"
     font:"Dialog",0,35
     text:"Water Flow"
   }
   JDLabel {
-    summit:190,543,345,589
-    origin:337,556
+    summit:30,306,185,352
+    origin:177,319
     lineWidth:0
     name:"Label"
     font:"Dialog",0,35
     text:"Interlock"
   }
   JDRectangle {
-    summit:363,552,473,588
-    origin:418,570
+    summit:220,314,330,350
+    origin:275,332
     fillStyle:1
     name:"xps/safety/interlockxraygun/State"
   }
   JDSwingObject {
-    summit:507,551,756,590
-    origin:561,583
+    summit:349,314,598,353
+    origin:403,346
     background:238,238,238
     fillStyle:1
     lineWidth:0
@@ -272,5 +240,38 @@ JDFile v11 {
     className:"fr.esrf.tangoatk.widget.command.VoidVoidCommandViewer"
     font:"Lucida Grande",1,29
     border:3
+  }
+  JDSwingObject {
+    summit:698,205,1129,309
+    origin:876,230
+    fillStyle:1
+    lineWidth:0
+    name:"xps/vacuum/LeyboldPCH/Pressure"
+    extensions:{
+      unitVisible:"true"
+      userFormat:""
+      alarmEnabled:"true"
+      validBackground:"0,255,0"
+      invalidText:"-----"
+    }
+    className:"fr.esrf.tangoatk.widget.attribute.SimpleScalarViewer"
+    font:"Dialog",0,51
+  }
+  JDLabel {
+    summit:678,21,1159,86
+    origin:731,34
+    lineWidth:0
+    name:"Label"
+    font:"Dialog",0,51
+    text:"XPS/Leybold Status"
+  }
+  JDLabel {
+    summit:718,98,1084,186
+    origin:840,111
+    lineWidth:0
+    name:"Label"
+    font:"Dialog",0,35
+    text:"Preparation Chamber",
+         "     (turbo Pump)"
   }
 }
