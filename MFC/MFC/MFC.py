@@ -28,6 +28,28 @@ import sys
 import serial
 # PROTECTED REGION END #    //  MFC.additionnal_import
 
+class MFCError(Exception):
+    """The controller did not answer, or answered something that is not a
+    FLOW-BUS frame. One exception for all of it: to every caller the causes
+    mean the same thing, that nothing on this port can be trusted to be the
+    right mass flow controller.
+    """
+    pass
+
+
+# FLOW-BUS node. The reads below use the same node as the existing SetPoint
+# and Measure frames (":0680..."), so an instrument that answers those answers
+# these.
+NODE = 0x80
+
+# Identification parameters, from the Bronkhorst RS232 interface manual
+# (917027), "IDENTIFICATION PARAMETERS". Process 113 holds them; the type
+# nibble 0x60 marks a string.
+PROC_IDENT = 113
+PARAM_SERIAL = 3
+PARAM_USERTAG = 6
+PARAM_MODEL = 2
+
 __all__ = ["MFC", "main"]
 
 
@@ -36,6 +58,52 @@ class MFC(Device):
     Simple driver for the Bronkhorst Mass Flow Controllers.
     """
     # PROTECTED REGION ID(MFC.class_variable) ENABLED START #
+    def ask_string(self, process, param):
+        """Read one string identification parameter, or raise MFCError.
+
+        The request is the manual's own example for the serial number,
+        generalised: `:07 <node> 04 <proc> <0x60|param> <proc> <0x60|param> 00`
+        -- the trailing 00 is "string length not defined", so the instrument
+        returns however long the value is. For the serial number of node 0x80
+        that is literally `:0780047163716300`, the frame printed in the manual.
+
+        The answer is `:<len><node> 02 <proc> <param> <strlen> <bytes...>` with
+        the value NUL-terminated. A command byte of 00 is a status message, not
+        a value: that is what an instrument that dislikes the request sends,
+        and reading it as a string gave mojibake instead of an error.
+        """
+        tag = "%02X%02X" % (process, 0x60 | param)
+        req = (":07%02X04%s%s00\r\n" % (NODE, tag, tag)).encode("ascii")
+        self.ser.reset_input_buffer()
+        self.ser.write(req)
+        line = self.ser.readline()
+        text = line.decode("ascii", "replace").strip()
+        if not text.startswith(":"):
+            raise MFCError("no FLOW-BUS reply to process %d parameter %d "
+                           "(read %r)" % (process, param, line))
+        try:
+            data = bytes.fromhex(text[1:])
+        except ValueError:
+            raise MFCError("reply to process %d parameter %d is not hex: %r"
+                           % (process, param, line))
+        # Every index below is guarded: a short read returns a short frame
+        # rather than raising, and data[2] on a 2-byte frame was an IndexError.
+        if len(data) < 3:
+            raise MFCError("truncated reply (%d bytes): %r" % (len(data), line))
+        if data[2] == 0x00:
+            raise MFCError("the instrument refused process %d parameter %d "
+                           "with status %s"
+                           % (process, param,
+                              data[3] if len(data) > 3 else "(none given)"))
+        if data[2] != 0x02:
+            raise MFCError("unrecognised reply command 0x%02x: %r"
+                           % (data[2], line))
+        if len(data) < 7:
+            raise MFCError("reply carries no value: %r" % line)
+        body = data[6:]
+        if b"\x00" in body:
+            body = body[:body.index(b"\x00")]
+        return body.decode("ascii", "replace").strip()
     # PROTECTED REGION END #    //  MFC.class_variable
 
     # -----------------
@@ -45,6 +113,15 @@ class MFC(Device):
     SerialPort = device_property(
         dtype='str',
         mandatory=True
+    )
+
+    # The serial number is the only thing that tells two identical controllers
+    # apart. Left empty, any Bronkhorst on this port is accepted -- which is
+    # what would let a swapped cable dose one gas through the other's
+    # controller, with both devices healthy and ON. Same reasoning and the
+    # same empty default as MotorApertura's ExpectedIdentity.
+    ExpectedSerial = device_property(
+        dtype='str', default_value=""
     )
 
     # ----------
@@ -93,7 +170,47 @@ class MFC(Device):
             self.set_status("Can't open %s: %s"%(self.SerialPort,e))
             self.error_stream("Can't open %s: %s"%(self.SerialPort,e))
             return
+        # Opening the port used to be the whole of init_device: the device
+        # said ON without ever asking what was on the other end. A mass flow
+        # controller that is not the one meant still accepts a setpoint, so
+        # the first sign of a swapped cable was the wrong gas flowing. Ask who
+        # it is, and refuse anything that cannot say.
+        try:
+            sn = self.ask_string(PROC_IDENT, PARAM_SERIAL)
+        except (MFCError, serial.SerialException, OSError) as e:
+            self.set_state(tango.DevState.FAULT)
+            self.set_status("Nothing on %s answers as a Bronkhorst FLOW-BUS "
+                            "instrument: %s"%(self.SerialPort,e))
+            self.error_stream("No FLOW-BUS identity on %s: %s"
+                              %(self.SerialPort,e))
+            return
+        # Best effort only: these are for the status line, and an instrument
+        # that gave its serial number has already proved what it is.
+        try:
+            model = self.ask_string(PROC_IDENT, PARAM_MODEL)
+        except (MFCError, serial.SerialException, OSError):
+            model = "(model unread)"
+        try:
+            usertag = self.ask_string(PROC_IDENT, PARAM_USERTAG)
+        except (MFCError, serial.SerialException, OSError):
+            usertag = ""
+        if self.ExpectedSerial and sn != self.ExpectedSerial.strip():
+            self.set_state(tango.DevState.FAULT)
+            self.set_status("The controller on %s has serial %r, not the "
+                            "expected %r: this is the wrong instrument, and "
+                            "driving it would dose the wrong line."
+                            %(self.SerialPort,sn,self.ExpectedSerial))
+            self.error_stream("Wrong serial on %s: %r (wanted %r)"
+                              %(self.SerialPort,sn,self.ExpectedSerial))
+            return
+        if not self.ExpectedSerial:
+            self.warn_stream(
+                "ExpectedSerial is not set, so any Bronkhorst on %s is "
+                "accepted. Set it to %r to make a swapped cable FAULT "
+                "instead of dosing the wrong gas."%(self.SerialPort,sn))
         self.set_state(tango.DevState.ON)
+        self.set_status("Connected to Bronkhorst %s, serial %s%s"
+                        %(model,sn," (%s)"%usertag if usertag else ""))
         # PROTECTED REGION END #    //  MFC.init_device
     def always_executed_hook(self):
         # PROTECTED REGION ID(MFC.always_executed_hook) ENABLED START #

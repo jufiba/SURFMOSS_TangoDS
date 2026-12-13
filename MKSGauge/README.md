@@ -21,10 +21,47 @@ MKS ASCII, `;FF`-terminated:
 `254` is the broadcast address, the transducer answers as `253`. `PR4` is the
 combined pressure reading; `read_Pressure` returns `float(reply[7:15])`.
 
+## Who is on the port
+
+`init_device` used to open the port and say ON without asking what was on the
+other end: anything that enumerated as a serial port was accepted, and the
+first wrong pressure reading was the first sign.
+
+It now asks, with the manual's own status queries, and FAULTs on silence, on a
+NAK, or on a model that is not `ExpectedModel`:
+
+| Query | Reply | |
+|---|---|---|
+| `MF?` | `MKS` | manufacturer |
+| `MD?` | `972B` | model — checked against `ExpectedModel` |
+| `SN?` | e.g. `0925123456` | serial number, unique to the unit |
+| `DT?` | `DUALMAG` | device type |
+| `FV?` | `1.12` | firmware |
+
+`ask()` parses the address out of the reply rather than comparing it against
+the 254 the query was broadcast to, so it keeps working if the transducer is
+ever readdressed.
+
+Set **`ExpectedSerial`** and a swapped cable FAULTs instead of reading the
+wrong chamber. Left empty, any 972B is accepted and the server only logs a
+warning naming the serial number it found — as `MotorApertura`'s
+`ExpectedIdentity` does.
+
+Read the value with the server stopped:
+
+```
+python3 tools/identity_probe.py --kind mks972b /dev/serial/by-path/...
+```
+
+The parsing is checked against the manual's printed replies by
+`tools/identity_probe.py --self-test`, which needs no hardware. **Not yet run
+against the real transducer** — sputtering was off on 10-dic-2026.
+
 ## Interface
 
 - Properties `SerialPort` (**mandatory**), `Speed` (**mandatory** — 115200
-  here; the 972B ships at 9600, so check what it is set to).
+  here; the 972B ships at 9600, so check what it is set to),
+  `ExpectedModel` (default `972B`), `ExpectedSerial` (default empty).
 - Attribute `Pressure` (mbar).
 - Command `sendCommand(str)` — appends `;FF`, returns the raw reply.
 
