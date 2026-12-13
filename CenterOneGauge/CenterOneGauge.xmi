@@ -9,6 +9,15 @@
       <type xsi:type="pogoDsl:StringType"/>
       <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
     </deviceProperties>
+    <deviceProperties name="ExpectedTransmitter" description="The gauge head the controller must report to TID. ITR is a Leybold Ionivac transmitter; the documented values of the same field are TPR, IKR9, IKR11, PKR, PBR, IMR, CMR, noSEn and noid, so a head of another kind, or an unplugged one, is refused instead of read.">
+      <type xsi:type="pogoDsl:StringType"/>
+      <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
+      <DefaultPropValue>ITR</DefaultPropValue>
+    </deviceProperties>
+    <deviceProperties name="ExpectedProgram" description="The firmware part number the controller reports to PNR, e.g. BG509763-D (run tools/identity_probe.py --kind centerone to read it). It is not unique to the unit -- this protocol has no per-unit serial number at all -- so it tells a CENTER ONE from another instrument, not one CENTER ONE from another. Left empty, any program number is accepted and the server logs the one it found.">
+      <type xsi:type="pogoDsl:StringType"/>
+      <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
+    </deviceProperties>
     <commands name="State" description="This command gets the device state (stored in its device_state data member) and returns it to the caller." execMethod="dev_state" displayLevel="OPERATOR" polledPeriod="0">
       <argin description="none">
         <type xsi:type="pogoDsl:VoidType"/>

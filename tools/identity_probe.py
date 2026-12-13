@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
-"""Ask an MKS 972B or a Bronkhorst mass flow controller who it is.
+"""Ask an MKS 972B, a Bronkhorst mass flow controller or a Leybold CENTER
+ONE who it is.
 
-Both instruments can name themselves, and both carry a serial number that is
-unique to the unit -- which is the only thing that tells two identical ones
-apart once they are wired into a rack. `MKSGauge` and `MFC` now refuse a port
-whose instrument cannot identify itself, and will refuse one whose serial
-number is not the `ExpectedSerial` property, if that property is set.
+The MKS and the Bronkhorst can both name themselves, and both carry a serial
+number that is unique to the unit -- which is the only thing that tells two
+identical ones apart once they are wired into a rack. `MKSGauge` and `MFC`
+now refuse a port whose instrument cannot identify itself, and will refuse
+one whose serial number is not the `ExpectedSerial` property, if that
+property is set.
+
+The CENTER ONE is the exception and the reason this says what it reads
+rather than just printing a serial number: its mnemonic set contains no
+per-unit serial number at all, as the whole mnemonic list of the sibling
+TPG 261 / TPG 262 shows. The best it can do is the firmware part number
+(PNR) and the gauge head (TID), which identify a model, not a unit; five
+plausible serial-number mnemonics (SNR, SER, SNO, IDN, AYT) were tried
+against the real gauge on 12-dic-2026 and all five came back NAK.
 
 This reads the values to set it to. It is the step between "the server accepts
 any instrument on this port" and "the server accepts this instrument", and it
@@ -21,10 +31,15 @@ which read nameplate fields; it sends no command with a `!`, so it cannot
 change an address, a baud rate, a setpoint or a relay. For the Bronkhorst it
 sends only FLOW-BUS command 04, "request parameter", against process 113,
 which holds the nameplate strings; it sends no command 01 or 02, so it cannot
-write a setpoint or move a valve.
+write a setpoint or move a valve. For the CENTER ONE it sends only
+parameterless mnemonics, which in that protocol report rather than set; it
+never appends a parameter, so it cannot change the unit, a setpoint or the
+baud rate, and it stays away from ERR (reading the error word clears it) and
+from RES, SAV, CAL and the test mnemonics altogether.
 
 Usage:  python3 tools/identity_probe.py --kind mks972b    [--root PATH] PORT
         python3 tools/identity_probe.py --kind bronkhorst [--root PATH] PORT
+        python3 tools/identity_probe.py --kind centerone  [--root PATH] PORT
         python3 tools/identity_probe.py --self-test [--root PATH]
 
 Exit:   0 the instrument identified itself (or the self-test passed)
@@ -39,7 +54,7 @@ import types
 
 
 def load_servers(root):
-    """Import MFC and MKSGauge, stubbing pyserial if it is not installed.
+    """Import MFC, MKSGauge and CenterOneGauge, stubbing pyserial if absent.
 
     The parsers do not touch pyserial; only the real probe path does. Stubbing
     it lets --self-test run anywhere, including a machine with no serial port
@@ -60,13 +75,14 @@ def load_servers(root):
         fake.PARITY_NONE = "N"
         sys.modules["serial"] = fake
         stubbed = True
-    for sub in ("MFC/MFC", "MKSGauge/MKSGauge"):
+    for sub in ("MFC/MFC", "MKSGauge/MKSGauge", "CenterOneGauge/CenterOneGauge"):
         path = os.path.join(root, sub)
         if path not in sys.path:
             sys.path.insert(0, path)
     import MFC as mfc
     import MKSGauge as mks
-    return mfc, mks, stubbed
+    import CenterOneGauge as c1
+    return mfc, mks, c1, stubbed
 
 
 class Holder(object):
@@ -94,6 +110,29 @@ class Replay(object):
 
     def read_until(self, terminator):
         return self.reply
+
+
+class Handshake(object):
+    """A port that answers a two-step exchange: a control byte, then data.
+
+    The CENTER ONE acknowledges a mnemonic first and hands over the data
+    only when it is asked again with ENQ, so one canned reply is not enough
+    to exercise `ask`. Replies are served in order and run out, which also
+    covers the case of an acknowledgement with nothing behind it.
+    """
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.written = b""
+
+    def reset_input_buffer(self):
+        pass
+
+    def write(self, data):
+        self.written += data
+
+    def read_until(self, terminator):
+        return self.replies.pop(0) if self.replies else b""
 
 
 # Every frame below is copied from the instrument's own manual, so the
@@ -130,11 +169,38 @@ BRONKHORST_BAD = [
 # builder ever stops producing it byte for byte, the framing has drifted.
 BRONKHORST_REQUEST = b":0780047163716300\r\n"
 
+# These are not from a manual: no CENTER ONE manual exists in the repository.
+# Every frame below was captured from leem/vacuum/gaugeEvap on pi-uleem on
+# 12-dic-2026, with the device server stopped. The framing they show --
+# mnemonic + CR, then ACK/NAK, then ENQ for the data -- is the framing the
+# TPG 261 / TPG 262 Communication Protocol (BG 805 198 BE) prints for the
+# Inficon-designed sibling, which is the document the unit codes come from.
+CENTERONE_CASES = [
+    # mnemonic, ACK frame, data frame, expected payload
+    ("PNR", b"\x06\r\n", b"BG509763-D\r\n", "BG509763-D"),
+    ("TID", b"\x06\r\n", b"ITR\r\n", "ITR"),
+    ("UNI", b"\x06\r\n", b"0\r\n", "0"),
+    ("PR1", b"\x06\r\n", b"0, 2.2000E+00\r\n", "0, 2.2000E+00"),
+]
+CENTERONE_BAD = [
+    # A real NAK, captured: the gauge rejects AYT, SEN, PRX, SNR, SER, SNO
+    # and IDN. Guessing an identification mnemonic from the protocol family
+    # would have put AYT in init_device, and this gauge does not answer it.
+    ("a refused mnemonic", (b"\x15\r\n",)),
+    ("a silent controller", (b"",)),
+    ("noise instead of ACK", (b"?\r\n", b"0\r\n")),
+    ("ACK with no data behind it", (b"\x06\r\n", b"")),
+]
+# The mnemonic goes out terminated by a bare CR, and the data is fetched
+# with ENQ: both bytes matter, so the self-test checks what was written.
+CENTERONE_REQUEST = b"PNR\r\x05"
+
 
 def self_test(root):
-    mfc, mks, stubbed = load_servers(root)
+    mfc, mks, c1, stubbed = load_servers(root)
     bad = 0
-    print("Parsers against the manuals' own printed frames")
+    print("Parsers against the manuals' printed frames, and, where there is "
+          "no manual,\nagainst frames captured from the real instrument")
     if stubbed:
         print("  (pyserial is not installed here; stubbed, the parsers do not use it)")
     print()
@@ -197,13 +263,87 @@ def self_test(root):
             print("  %-26s ACCEPTED %r  <-- must have raised" % (name, got))
 
     print()
+    print("CENTER ONE -- the request frame")
+    holder = Holder(Handshake(*CENTERONE_CASES[0][1:3]))
+    c1.CenterOneGauge.ask(holder, "PNR")
+    ok = holder.ser.written == CENTERONE_REQUEST
+    bad += 0 if ok else 1
+    print("  wrote    %r" % holder.ser.written)
+    print("  expected %r   %s" % (CENTERONE_REQUEST, "ok" if ok else
+                                  "DIFFERENT"))
+
+    print("CENTER ONE -- frames captured from the real gauge")
+    for mnemonic, control, data, want in CENTERONE_CASES:
+        holder = Holder(Handshake(control, data))
+        try:
+            got = c1.CenterOneGauge.ask(holder, mnemonic)
+        except Exception as exc:                                  # noqa: BLE001
+            got, ok = "raised %s" % exc, False
+        else:
+            ok = got == want
+        bad += 0 if ok else 1
+        print("  %-4s -> %-20r %s" % (mnemonic, got, "ok" if ok else
+                                      "WRONG, wanted %r" % want))
+
+    print("CENTER ONE -- answers that must not pass")
+    for name, replies in CENTERONE_BAD:
+        holder = Holder(Handshake(*replies))
+        try:
+            got = c1.CenterOneGauge.ask(holder, "PNR")
+        except c1.CenterOneError as exc:
+            print("  %-27s CenterOneError: %s" % (name, str(exc)[:40]))
+        else:
+            bad += 1
+            print("  %-27s ACCEPTED %r  <-- must have raised" % (name, got))
+
+    print()
     print("FAILURES: %d" % bad if bad else "All parser checks passed.")
     return 1 if bad else 0
 
 
+def probe_centerone(root, port, baud):
+    import serial
+    _, _, c1, _ = load_servers(root)
+    try:
+        ser = serial.Serial(port, baudrate=baud, bytesize=8, parity="N",
+                            stopbits=1, timeout=1)
+    except Exception as exc:                                      # noqa: BLE001
+        print("Can't open %s: %s" % (port, exc))
+        return 2
+    holder = Holder(ser)
+    # ERR is left out on purpose: the error word is cleared when it is read,
+    # so a probe that asked for it would quietly consume the one piece of
+    # evidence someone looking at the front panel is about to need.
+    fields = [("PNR", "program number"), ("TID", "gauge head"),
+              ("UNI", "pressure unit"), ("BAU", "baud rate code"),
+              ("PR1", "pressure (control)")]
+    values = {}
+    for mnemonic, label in fields:
+        try:
+            values[mnemonic] = c1.CenterOneGauge.ask(holder, mnemonic)
+            extra = ""
+            if mnemonic == "UNI":
+                extra = "  (%s)" % c1.UNIT_CODES.get(values[mnemonic],
+                                                     "unknown code")
+            print("  %-18s %s%s" % (label + ":", values[mnemonic], extra))
+        except c1.CenterOneError as exc:
+            print("  %-18s -- %s" % (label + ":", exc))
+    ser.close()
+    if "PNR" not in values:
+        print("\nNothing identified itself as a CENTER ONE on %s." % port)
+        return 1
+    print("\nSet on the Tango device:")
+    print("  ExpectedTransmitter = %s" % values.get("TID", "ITR"))
+    print("  ExpectedProgram     = %s" % values["PNR"])
+    if values.get("UNI") not in (None, "0"):
+        print("\nThe gauge is NOT set to mbar, and Pressure is published as "
+              "mbar: the device server will refuse to start until it is.")
+    return 0
+
+
 def probe_mks(root, port, baud):
     import serial
-    mfc, mks, _ = load_servers(root)
+    mfc, mks, c1, _ = load_servers(root)
     try:
         ser = serial.Serial(port, baudrate=baud, bytesize=8, parity="N",
                             stopbits=1, timeout=0.5)
@@ -233,7 +373,7 @@ def probe_mks(root, port, baud):
 
 def probe_bronkhorst(root, port, baud):
     import serial
-    mfc, mks, _ = load_servers(root)
+    mfc, mks, c1, _ = load_servers(root)
     try:
         ser = serial.Serial(port, baudrate=baud, bytesize=8, parity="N",
                             stopbits=1, timeout=1)
@@ -266,11 +406,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("port", nargs="?",
                         help="serial port, ideally a /dev/serial/by-path name")
-    parser.add_argument("--kind", choices=("mks972b", "bronkhorst"),
+    parser.add_argument("--kind",
+                        choices=("mks972b", "bronkhorst", "centerone"),
                         help="which instrument is on the port")
     parser.add_argument("--baud", type=int,
                         help="default: 115200 for the MKS, 38400 for the "
-                             "Bronkhorst, matching the registered devices")
+                             "Bronkhorst, 9600 for the CENTER ONE, matching "
+                             "the registered devices")
     parser.add_argument("--root", default=here,
                         help="repository root (default: this file's)")
     parser.add_argument("--self-test", action="store_true",
@@ -285,6 +427,8 @@ def main(argv=None):
     print("Probing %s on %s" % (args.kind, args.port))
     if args.kind == "mks972b":
         return probe_mks(args.root, args.port, args.baud or 115200)
+    if args.kind == "centerone":
+        return probe_centerone(args.root, args.port, args.baud or 9600)
     return probe_bronkhorst(args.root, args.port, args.baud or 38400)
 
 
