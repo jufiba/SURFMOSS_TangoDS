@@ -91,8 +91,13 @@ class MKSGauge(Device):
         mandatory=True
     )
 
+    # The transducer answers MD? with `972`, not with the `972B` printed on
+    # its label, on its manual and in the manual's own example reply. Read
+    # from the real one on sputtering (serial 1020131642, firmware 1.22) on
+    # 15-dic-2026: a default of "972B" taken from the manual would have
+    # faulted the only transducer there is, on every start.
     ExpectedModel = device_property(
-        dtype='str', default_value="972B"
+        dtype='str', default_value="972"
     )
 
     # The one field that tells two identical transducers apart. Left empty,

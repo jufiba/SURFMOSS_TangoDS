@@ -13,10 +13,10 @@
       <type xsi:type="pogoDsl:UIntType"/>
       <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
     </deviceProperties>
-    <deviceProperties name="ExpectedModel" description="The model the transducer must report to MD?. The device refuses to read anything else as a pressure.">
+    <deviceProperties name="ExpectedModel" description="The model the transducer must report to MD?. The device refuses to read anything else as a pressure. Note the real transducer answers 972, not the 972B printed on its label and in its manual.">
       <type xsi:type="pogoDsl:StringType"/>
       <status abstract="false" inherited="false" concrete="true" concreteHere="true"/>
-      <DefaultPropValue>972B</DefaultPropValue>
+      <DefaultPropValue>972</DefaultPropValue>
     </deviceProperties>
     <deviceProperties name="ExpectedSerial" description="The transducer's own serial number, as SN? reports it (run tools/identity_probe.py --kind mks972b to read it). Left empty, any 972B on this port is accepted, which is what lets a swapped cable read the wrong chamber with a healthy ON.">
       <type xsi:type="pogoDsl:StringType"/>

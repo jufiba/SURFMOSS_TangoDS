@@ -145,6 +145,15 @@ MKS_CASES = [
     ("DT?", b"@253ACKDUALMAG;FF", "DUALMAG"),
     ("SN?", b"@253ACK0925123456;FF", "0925123456"),
     ("FV?", b"@253ACK1.12;FF", "1.12"),
+    # Captured from the transducer on sputtering on 15-dic-2026, through the
+    # running server's own sendCommand. Note MD?: the real unit answers `972`,
+    # while the manual's printed example and the label on the transducer both
+    # say `972B`. The manual is right about the framing and wrong about the
+    # one field a gate would have compared, which is why these are here.
+    ("MD?", b"@253ACK972;FF", "972"),
+    ("SN?", b"@253ACK1020131642;FF", "1020131642"),
+    ("FV?", b"@253ACK1.22;FF", "1.22"),
+    ("U?", b"@253ACKMBAR;FF", "MBAR"),
 ]
 MKS_BAD = [
     ("a silent transducer", b""),
@@ -366,7 +375,7 @@ def probe_mks(root, port, baud):
         print("\nNothing identified itself on %s." % port)
         return 1
     print("\nSet on the Tango device:")
-    print("  ExpectedModel  = %s" % values.get("MD?", "972B"))
+    print("  ExpectedModel  = %s" % values.get("MD?", "972"))
     print("  ExpectedSerial = %s" % values["SN?"])
     return 0
 
