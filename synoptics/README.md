@@ -46,6 +46,19 @@ The remaining references all resolve, except those on `sputtering.jdw` and the
 UPS on `leem.jdw`, whose devices are registered but not running — the drawings
 are right, the instruments are switched off.
 
+**Checked again on 17-dic-2026**: 123 references in 8 drawings, 2 broken, both
+the same device. `sputtering.jdw` still draws `sputtering/vacuum/mfc_O2`
+(`SetPoint` on line 35, `Measure` on line 204), and that device was deleted
+from the database on 10-dic-2026 when the O₂ controller failed and the line
+became a manual valve. Both elements are dead at runtime; the pair wants
+removing from the drawing, which has not been decided here.
+
+`xps.jdw` line 249 was `xps/vacuum/LeyboldPCH/Pressure` and is now
+`lhs10/vacuum/gaugePCH/Pressure`, with its panel title changed to match. It
+reports as *not checkable* until `LeyboldIG3/1` is restarted on pi-xps, which
+is correct: the device is registered and its server has not been relaunched
+under the new name yet.
+
 ## Autostart on the panel Pis
 
 `pi-xps`, `pi-leem` and `pi-rackmossbauer` each run a `synoptic.service` that
