@@ -159,8 +159,18 @@ def shared_ports(db, registry):
     for srv, dev, host in registry:
         props = db.get_device_property(dev, list(PORT_PROPERTIES))
         for name, values in props.items():
-            if len(values) and str(values[0]).startswith("/dev"):
-                claims[(host, str(values[0]))].append((dev, srv, name))
+            if not len(values):
+                continue
+            # Trimmed before anything is compared. sputtering/measurement/
+            # temperature had its SerialPort stored with a LEADING SPACE, and
+            # the two devices it collides with were invisible here twice over:
+            # " /dev/..." does not start with "/dev", so the device was never
+            # even counted, and had it been, it would have counted as a
+            # different port from the identical one next to it. The space is
+            # also why that device server cannot open the port at all.
+            port = str(values[0]).strip()
+            if port.startswith("/dev"):
+                claims[(host, port)].append((dev, srv, name))
 
     hits = []
     for (host, port), who in sorted(claims.items()):

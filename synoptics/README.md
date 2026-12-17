@@ -46,6 +46,25 @@ The remaining references all resolve, except those on `sputtering.jdw` and the
 UPS on `leem.jdw`, whose devices are registered but not running — the drawings
 are right, the instruments are switched off.
 
+**Checked again on 17-dic-2026**: 123 references in 8 drawings, 2 broken, both
+on `sputtering/vacuum/mfc_O2` — a device deleted from the database on
+10-dic-2026, when the O₂ controller failed and that line became a manual
+valve. **Both are gone now**, and with them the rest of the group, since a
+readout is not the only thing that goes stale: the drawing kept an "Oxygen"
+label, a frame rectangle and a setpoint wheel around an instrument that is no
+longer on the bus, and a wheel you can still turn is worse than a dead number.
+Four elements removed in all — `Measure`, `SetPoint`, the label and the
+rectangle — leaving the Argon group alone. The O₂ line is still there in the
+room; it is just not something Tango can see or set, so nothing on the panel
+suggests otherwise. If it should say so out loud, a static label is the way,
+not a widget. 121 references, 0 broken.
+
+`xps.jdw` line 249 was `xps/vacuum/LeyboldPCH/Pressure` and is now
+`lhs10/vacuum/gaugePCH/Pressure`, with its panel title changed to match. It
+reports as *not checkable* until `LeyboldIG3/1` is restarted on pi-xps, which
+is correct: the device is registered and its server has not been relaunched
+under the new name yet.
+
 ## Autostart on the panel Pis
 
 `pi-xps`, `pi-leem` and `pi-rackmossbauer` each run a `synoptic.service` that

@@ -29,6 +29,22 @@ import time
 import serial
 # PROTECTED REGION END #    //  CenterOneGauge.additionnal_import
 
+class CenterOneError(Exception):
+    """The controller did not answer, or refused the mnemonic with a NAK.
+    One exception for both, because to every caller they mean the same
+    thing: there is nothing to trust on this port.
+    """
+    pass
+
+
+# UNI reports which unit the controller is displaying and sending. The codes
+# are from the TPG 261 / TPG 262 Communication Protocol, BG 805 198 BE
+# (0109), section 2.2.4 -- the Inficon-designed sibling of this controller,
+# which is the nearest document there is: no CENTER ONE manual is in the
+# repository, and its mnemonic set matches this one command for command.
+# Confirmed on the real gauge, which answers 0 while displaying mbar.
+UNIT_CODES = {"0": "mbar", "1": "Torr", "2": "Pascal"}
+
 __all__ = ["CenterOneGauge", "main"]
 
 
@@ -48,6 +64,42 @@ class CenterOneGauge(Device):
         resp=self.ser.read_until(b"\r\n")
         return resp.decode("ascii")
 
+    def ask(self, mnemonic):
+        """Send one parameterless mnemonic and return its data, or raise.
+
+        The protocol is a two-step handshake: the mnemonic is acknowledged
+        first and the data is fetched afterwards with ENQ.
+
+            MNE<CR>      ->  <ACK><CR><LF>       (or <NAK><CR><LF>)
+            <ENQ>        ->  <data><CR><LF>
+
+        A mnemonic sent with no parameter reports; the same mnemonic with a
+        parameter would set. Nothing here ever appends one, so `ask` cannot
+        change a unit, a setpoint, a baud rate or a relay.
+
+        read_Pressure deliberately does not go through this: it has to set
+        the state and the status on every path and return INVALID rather
+        than raise, and routing it through an exception would change what a
+        failed read does to a device an interlock watches.
+        """
+        self.ser.reset_input_buffer()
+        self.ser.write((mnemonic+"\r").encode("ascii"))
+        control=self.ser.read_until(b"\r\n")
+        # A read that times out returns short rather than raising, so the
+        # empty case has to be told apart from the refused one by name.
+        if (control==b""):
+            raise CenterOneError("no answer to %s"%mnemonic)
+        if (control.startswith(b"\x15")):
+            raise CenterOneError("the controller refused %s with NAK"%mnemonic)
+        if (not control.startswith(b"\x06")):
+            raise CenterOneError("unrecognised answer to %s: %r"
+                                 %(mnemonic,control))
+        self.ser.write(b"\x05")
+        data=self.ser.read_until(b"\r\n")
+        if (data==b""):
+            raise CenterOneError("%s was acknowledged but no data followed"
+                                 %mnemonic)
+        return data.decode("ascii","replace").strip()
 
     # PROTECTED REGION END #    //  CenterOneGauge.class_variable
 
@@ -57,6 +109,26 @@ class CenterOneGauge(Device):
 
     SerialPort = device_property(
         dtype='str',
+    )
+
+    # The gauge head the controller reports to TID. This gauge answers ITR,
+    # a Leybold Ionivac transmitter; the Inficon-designed sibling documents
+    # TPR, IKR9, IKR11, PKR, PBR, IMR, CMR, noSEn and noid for the same
+    # field, so a head swapped for another kind, or unplugged, shows up here
+    # as a different string and is refused.
+    ExpectedTransmitter = device_property(
+        dtype='str', default_value="ITR"
+    )
+
+    # The nearest thing this controller has to a serial number: PNR, the
+    # firmware part number with its modification index. It is NOT unique to
+    # the unit -- two CENTER ONEs with the same firmware answer the same
+    # string -- so it tells a CENTER ONE from another instrument, not one
+    # CENTER ONE from another. Nothing in the mnemonic set returns a
+    # per-unit serial number; see the README. Left empty, any program
+    # number is accepted and the server logs the one it found.
+    ExpectedProgram = device_property(
+        dtype='str', default_value=""
     )
 
     # ----------
@@ -90,7 +162,66 @@ class CenterOneGauge(Device):
             self.set_status("Can't open %s: %s"%(self.SerialPort,e))
             self.error_stream("Can't open %s: %s"%(self.SerialPort,e))
             return
+        # Opening the port used to be the whole of init_device: the device
+        # said ON without ever asking what was on the other end. Anything
+        # that enumerated as a serial port -- another gauge, another
+        # Arduino, a moved cable -- was accepted, and the first wrong
+        # pressure was the first sign. Ask, and refuse what does not answer.
+        try:
+            program = self.ask("PNR")
+            head = self.ask("TID")
+            unit = self.ask("UNI")
+        except (CenterOneError, serial.SerialException, OSError) as e:
+            self.set_state(tango.DevState.FAULT)
+            self.set_status("No usable answer on %s: %s"%(self.SerialPort,e))
+            self.error_stream("No usable answer on %s: %s"%(self.SerialPort,e))
+            return
+        if (head.strip().upper()!=self.ExpectedTransmitter.strip().upper()):
+            self.set_state(tango.DevState.FAULT)
+            self.set_status("The controller on %s reports gauge head %r, not "
+                            "the expected %r. Refusing to read it."
+                            %(self.SerialPort,head,self.ExpectedTransmitter))
+            self.error_stream("Wrong gauge head on %s: %r"
+                              %(self.SerialPort,head))
+            return
+        if (self.ExpectedProgram
+                and program.strip()!=self.ExpectedProgram.strip()):
+            self.set_state(tango.DevState.FAULT)
+            self.set_status("The controller on %s runs program %r, not the "
+                            "expected %r: this is not the same unit."
+                            %(self.SerialPort,program,self.ExpectedProgram))
+            self.error_stream("Wrong program number on %s: %r (wanted %r)"
+                              %(self.SerialPort,program,self.ExpectedProgram))
+            return
+        # Pressure is published as mbar, and the number the gauge sends
+        # carries no unit: the unit is a front-panel setting. Torr read as
+        # mbar is a factor of 1.33 wrong in the safe direction and Pascal is
+        # a factor of 100 wrong in the dangerous one, and nothing in the
+        # protocol would say so. Converting here would hide the setting
+        # instead of surfacing it, so a gauge set to anything but mbar is
+        # refused rather than silently reinterpreted.
+        if (unit.strip()!="0"):
+            self.set_state(tango.DevState.FAULT)
+            self.set_status("The gauge on %s is set to %s (UNI=%s), but "
+                            "Pressure is published as mbar. Set the gauge "
+                            "back to mbar, or the readings are wrong by that "
+                            "factor."
+                            %(self.SerialPort,
+                              UNIT_CODES.get(unit.strip(),"an unknown unit"),
+                              unit.strip()))
+            self.error_stream("Wrong unit on %s: UNI=%r"
+                              %(self.SerialPort,unit))
+            return
+        if (not self.ExpectedProgram):
+            self.warn_stream(
+                "ExpectedProgram is not set, so any CENTER ONE on %s is "
+                "accepted. Set it to %r to refuse a controller that is not "
+                "this one. Note that it is a firmware number, not a per-unit "
+                "serial number: this protocol has none."
+                %(self.SerialPort,program))
         self.set_state(tango.DevState.ON)
+        self.set_status("Connected to a CENTER ONE, program %s, gauge head "
+                        "%s, reading in %s"%(program,head,UNIT_CODES["0"]))
         # PROTECTED REGION END #    //  CenterOneGauge.init_device
     def always_executed_hook(self):
         # PROTECTED REGION ID(CenterOneGauge.always_executed_hook) ENABLED START #

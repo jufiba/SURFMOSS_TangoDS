@@ -246,7 +246,7 @@ JDFile v11 {
     origin:876,230
     fillStyle:1
     lineWidth:0
-    name:"xps/vacuum/LeyboldPCH/Pressure"
+    name:"lhs10/vacuum/gaugePCH/Pressure"
     extensions:{
       unitVisible:"true"
       userFormat:""
@@ -263,7 +263,7 @@ JDFile v11 {
     lineWidth:0
     name:"Label"
     font:"Dialog",0,51
-    text:"XPS/Leybold Status"
+    text:"XPS/Prevac Status"
   }
   JDLabel {
     summit:718,98,1084,186
