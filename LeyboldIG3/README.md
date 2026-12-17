@@ -4,11 +4,18 @@ Pressure from a **Leybold / Inficon IG3** Bayard-Alpert ion-gauge controller,
 over its RS-232 interface. Manual on the wiki:
 `Gauge_Inficon_Leybold_IG3.pdf`.
 
-Registered as **`xps/vacuum/LeyboldPCH`** (server `LeyboldIG3/1`) on pi-xps,
+Registered as **`lhs10/vacuum/gaugePCH`** (server `LeyboldIG3/1`) on pi-xps,
 on `/dev/serial/by-path/platform-3f980000.usb-usb-0:1.3:1.0-port0`.
 `by-path` and not `by-id`: the adapter is a PL2303, which carries no serial
 number of its own, so its `by-id` name is the model and nothing more — a
 second Prolific on that Pi would make the two indistinguishable.
+
+_Renamed from `xps/vacuum/LeyboldPCH` on 17-dic-2026: the gauge belongs to the
+LHS10, and the old name said which box the electronics are (a Leybold) rather
+than which system it measures. There are three other `…PCH` devices in the
+database — `leem/vacuum/gaugePCH`, `leem/vacuum/turboPCH` and
+`xps/vacuum/turboPCH` — which is exactly the confusion the new name is meant
+to end. Older notes and screenshots will still say `LeyboldPCH`._
 
 Registered with `mode=0, level=0`, so the Starter does not launch it. Start it
 by hand (`/usr/local/bin/LeyboldIG3 1 -v2`) until it has run for a while; the
