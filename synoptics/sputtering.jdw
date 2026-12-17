@@ -2,11 +2,6 @@ JDFile v11 {
   Global {
   }
   JDRectangle {
-    summit:49,197,158,309
-    origin:91,218
-    name:"Rectangle"
-  }
-  JDRectangle {
     summit:48,60,159,176
     origin:90,81
     name:"Rectangle"
@@ -27,35 +22,12 @@ JDFile v11 {
     className:"fr.esrf.tangoatk.widget.attribute.SimpleScalarViewer"
     font:"Dialog",0,16
   }
-  JDSwingObject {
-    summit:61,222,153,241
-    origin:95,230
-    fillStyle:1
-    lineWidth:0
-    name:"sputtering/vacuum/mfc_O2/Measure"
-    extensions:{
-      unitVisible:"true"
-      userFormat:""
-      alarmEnabled:"true"
-      validBackground:"0,255,0"
-      invalidText:"-----"
-    }
-    className:"fr.esrf.tangoatk.widget.attribute.SimpleScalarViewer"
-    font:"Dialog",0,16
-  }
   JDLabel {
     summit:77,66,125,87
     origin:101,77
     lineWidth:0
     name:"Label"
     text:"Argon"
-  }
-  JDLabel {
-    summit:77,198,137,219
-    origin:107,209
-    lineWidth:0
-    name:"Label"
-    text:"Oxygen"
   }
   JDSwingObject {
     summit:602,412,772,434
@@ -187,21 +159,6 @@ JDFile v11 {
     lineWidth:0
     uservalue:true
     name:"sputtering/vacuum/mfc_Ar/SetPoint"
-    extensions:{
-      arrowColor:"200,200,200"
-      arrowSelColor:"156,154,206"
-    }
-    className:"fr.esrf.tangoatk.widget.attribute.NumberScalarWheelEditor"
-    font:"Lucida Bright",0,16
-  }
-  JDSwingObject {
-    summit:54,247,153,291
-    origin:104,269
-    background:200,200,200
-    fillStyle:1
-    lineWidth:0
-    uservalue:true
-    name:"sputtering/vacuum/mfc_O2/SetPoint"
     extensions:{
       arrowColor:"200,200,200"
       arrowSelColor:"156,154,206"
