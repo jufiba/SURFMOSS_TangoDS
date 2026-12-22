@@ -42,9 +42,10 @@ with `Read-only file system`. See
 
 ## Device Servers
 
-**36 servers install** from this repository (`[project.scripts]`), of which
+**37 servers install** from this repository (`[project.scripts]`), of which
 **35 have devices registered** in the Tango database, for **53 devices** in
-total. `WaterSwitch` installs but has no registered instance.
+total. `WaterSwitch` installs but has no registered instance, and
+`PrevacBridge` is not registered yet.
 
 Each server has its own `README.md` with the instrument's protocol and the
 traps found along the way; that is the reference, not this table.
@@ -110,6 +111,7 @@ Retired and paused servers are **not** listed here — see
 |---|---|
 | `ArduinoDAC` | Arduino-based DAC interface |
 | `PIDController` | Generic PID loop between two Tango devices |
+| `PrevacBridge` | Read-only mirror of the Prevac XPS on the LH10 (`lhs10/prevac/…`), which has its own Tango database |
 | `WisselMCA` | WissEl CMCA-550 multichannel analyser for Mossbauer spectroscopy |
 
 ### LEEM

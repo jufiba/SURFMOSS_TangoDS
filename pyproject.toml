@@ -64,6 +64,8 @@ PfeifferHiscroll = "PfeifferHiscroll:main"
 PfeifferTC100 = "PfeifferTC100:main"
 # PfeifferTU400
 PfeifferTU400 = "PfeifferTU400:main"
+# PrevacBridge
+PrevacBridge = "PrevacBridge:main"
 # RaspberryButton
 RaspberryButton = "RaspberryButton:main"
 # RaspberrySwitch
@@ -112,6 +114,7 @@ packages = [
     "PfeifferHiscroll",
     "PfeifferTC100",
     "PfeifferTU400",
+    "PrevacBridge",
     "RaspberryButton",
     "RaspberrySwitch",
     "SEAWaterflowmeter",
@@ -151,6 +154,7 @@ PIDController        = "PIDController/PIDController"
 PfeifferHiscroll     = "PfeifferHiscroll/PfeifferHiscroll"
 PfeifferTC100        = "PfeifferTC100/PfeifferTC100"
 PfeifferTU400        = "PfeifferTU400/PfeifferTU400"
+PrevacBridge         = "PrevacBridge/PrevacBridge"
 RaspberryButton      = "RaspberryButton/RaspberryButton"
 RaspberrySwitch      = "RaspberrySwitch/RaspberrySwitch"
 SEAWaterflowmeter    = "SEAWaterflowmeter/SEAWaterflowmeter"

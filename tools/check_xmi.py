@@ -190,9 +190,31 @@ def same_default(a, b):
     return a.strip().lower() == b.strip().lower()   # True vs true
 
 
-def read_py(path):
-    """Interface declared in a .py, or None if it is not the modern template."""
+def class_body(tree, name):
+    """Statements of a class and of its bases in the same file, or None.
+
+    Bases first, so that what the class redefines wins.
+    """
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == name:
+            body = []
+            for base in node.bases:
+                if isinstance(base, ast.Name):
+                    body += class_body(tree, base.id) or []
+            return body + node.body
+    return None
+
+
+def read_py(path, classname=None):
+    """Interface declared in a .py, or None if it is not the modern template.
+
+    With classname, that class and what it inherits within the file; without
+    it, the first Device found, which is all a one-class server has.
+    """
     tree = ast.parse(open(path, encoding="utf-8", errors="replace").read())
+    if classname is not None:
+        body = class_body(tree, classname)
+        return None if body is None else read_body(body)
 
     cls = None
     for node in tree.body:
@@ -203,9 +225,12 @@ def read_py(path):
                 break
     if cls is None:
         return None                      # old POGO template, or not a server
+    return read_body(cls.body)
 
+
+def read_body(body):
     attrs, cmds, props = {}, {}, {}
-    for node in cls.body:
+    for node in body:
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
             targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
             if not targets:
@@ -232,8 +257,11 @@ def read_py(path):
     return attrs, cmds, props
 
 
-def read_xmi(path):
+def read_xmi(path, classname=None):
     root = ET.parse(path).getroot()
+    if classname is not None:
+        root = [c for c in root.iter("classes")
+                if c.get("name") == classname][0]
     attrs, cmds, props, states = {}, {}, {}, {}
     for a in root.iter("attributes"):
         period = a.get("polledPeriod") or "0"
@@ -259,17 +287,38 @@ def read_xmi(path):
 
 
 def compare(name, xmi_path, py_path):
-    """Return (list of divergences, list of notes)."""
+    """Return (list of divergences, list of notes).
+
+    A server with several classes (PrevacBridge) has one <classes> element
+    for each, and each is compared with the class of the same name.
+    """
+    try:
+        names = [c.get("name") for c in ET.parse(xmi_path).iter("classes")]
+    except Exception as exc:
+        return ["the .xmi will not parse: %s" % exc], []
+    if len(names) < 2:
+        return compare_class(xmi_path, py_path)
+    bad, notes = [], []
+    for classname in names:
+        b, n = compare_class(xmi_path, py_path, classname)
+        bad += ["%s: %s" % (classname, text) for text in b]
+        notes += ["%s: %s" % (classname, text) for text in n]
+    return bad, notes
+
+
+def compare_class(xmi_path, py_path, classname=None):
     bad, notes = [], []
     try:
-        xattrs, xcmds, xprops, xstates = read_xmi(xmi_path)
+        xattrs, xcmds, xprops, xstates = read_xmi(xmi_path, classname)
     except Exception as exc:
         return ["the .xmi will not parse: %s" % exc], notes
 
     try:
-        parsed = read_py(py_path)
+        parsed = read_py(py_path, classname)
     except SyntaxError as exc:
         return ["the .py will not parse: %s" % exc], notes
+    if parsed is None and classname is not None:
+        return ["class %s: in the .xmi, missing from the .py" % classname], []
     if parsed is None:
         notes.append("old POGO template (no `class X(Device)`); the interface "
                      "is declared in a DeviceClass and cannot be compared here")
