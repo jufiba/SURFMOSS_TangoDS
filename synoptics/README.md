@@ -60,10 +60,15 @@ suggests otherwise. If it should say so out loud, a static label is the way,
 not a widget. 121 references, 0 broken.
 
 `xps.jdw` line 249 was `xps/vacuum/LeyboldPCH/Pressure` and is now
-`lhs10/vacuum/gaugePCH/Pressure`, with its panel title changed to match. It
-reports as *not checkable* until `LeyboldIG3/1` is restarted on pi-xps, which
-is correct: the device is registered and its server has not been relaunched
-under the new name yet.
+`lhs10/vacuum/gaugePCH/Pressure`, with its panel title changed to match. While
+`LeyboldIG3/1` had not yet been relaunched on pi-xps it reported as *not
+checkable*, which was the honest answer and not a fault in the drawing: the
+device was registered and no process was exporting it under the new name. It
+was restarted that same morning and the reference resolves.
+
+The one reference still *not checkable* is
+`mossbauer/temperature/roomtemperature` on `mossbauer.jdw:150` — registered,
+not running. Nothing to fix in the drawing.
 
 ## Autostart on the panel Pis
 

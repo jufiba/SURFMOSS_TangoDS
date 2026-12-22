@@ -11,8 +11,9 @@ Runs on **sputtering.lab**, server `MFC/1`, one device:
 `sputtering/vacuum/mfc_Ar`. **38400** 8N1.
 
 _`sputtering/vacuum/mfc_O2` was deleted from the database on 10-dic-2026: that
-controller failed and the O₂ line is now a manual valve. The server process
-keeps the device until `MFC/1` is restarted, which also restarts `mfc_Ar`._
+controller failed and the O₂ line is now a manual valve. The process went on
+serving the deleted device until `MFC/1` was restarted on 17-dic-2026; it now
+answers `QueryDevice` with `mfc_Ar` alone._
 
 ## The protocol
 
