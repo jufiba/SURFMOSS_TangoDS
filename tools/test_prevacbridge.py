@@ -242,6 +242,24 @@ def the_source(repo, bridge):
           [18, 19, 7])
 
 
+def the_messages(bridge):
+    print("\nwhat a failure is called")
+
+    def failure(*reasons):
+        errors = []
+        for reason in reasons:
+            error = tango.DevError()
+            error.reason, error.desc, error.origin = reason, "low level", ""
+            errors.append(error)
+        return bridge.explain(tango.DevFailed(*errors))
+    check("database", "database does not answer" in failure(
+        "API_CorbaException", "API_CantConnectToDatabase"))
+    check("server not started", "server does not" in failure(
+        "API_CantConnectToDevice", "API_AttributeFailed"))
+    check("anything else is left as it comes",
+          failure("API_DeviceNotExported"), "low level")
+
+
 def the_servers(bench):
     DS = tango.DevState
     xray, gun, ana = "synthesium/xrays/xr40b", \
@@ -304,6 +322,55 @@ def the_servers(bench):
     check("source FAULT gives FAULT", until(lambda: x.state() == DS.FAULT))
     check("with its errors in the status", "E12" in x.status())
     bench.tell(xray, state="ON")
+
+    check("ON again", until(lambda: x.state() == DS.ON))
+
+    # StaleTime is 2 s here
+    print("\nthe source goes into ALARM")
+    for after in (2, 0):
+        bench.tell(xray, state="ALARM", status="No Water interlock.",
+                   operate=after)
+        check("operating, then operate = %d: ALARM" % after,
+              until(lambda: x.sourceState == "ALARM")
+              and x.state() == DS.ALARM)
+        check("Status says why", "while operating" in x.status()
+              and "No Water interlock" in x.status())
+        time.sleep(3)
+        check("held while it lasts", x.state(), DS.ALARM)
+        bench.tell(xray, state="ON", operate=1)
+        check("cleared when the source recovers",
+              until(lambda: x.state() == DS.ON))
+    bench.tell(xray, operate=2)
+    check("operate changes first", until(lambda: x.state() == DS.UNKNOWN))
+    bench.tell(xray, state="ALARM")
+    check("and the ALARM just after still counts",
+          until(lambda: x.state() == DS.ALARM))
+    bench.tell(xray, state="ON", operate=0)
+    check("switched off normally", until(lambda: x.state() == DS.STANDBY))
+    time.sleep(3)
+    for after, state in ((0, DS.STANDBY), (2, DS.UNKNOWN)):
+        bench.tell(xray, state="ALARM", operate=after)
+        until(lambda: x.sourceState == "ALARM" and x.state() == state)
+        time.sleep(1)
+        check("not operating, operate = %d: no alarm" % after,
+              x.state(), state)
+        check("but Status says it", "ALARM: No Water interlock" in x.status())
+
+    print("\nthe cooling box is lost")
+    lost = "No communication with CoolingBox module."
+    bench.tell(xray, state="ON", operate=0, errors=lost, coolingWaterFlow=0.0)
+    check("standby: no alarm", until(lambda: "water unknown" in x.status())
+          and x.state() == DS.STANDBY)
+    check("its zeros are not published", quality(x, "coolingWaterFlow"),
+          "ATTR_INVALID")
+    check("the rest is", quality(x, "emissionVoltage"), "ATTR_VALID")
+    bench.tell(xray, operate=1)
+    check("operating: ALARM", until(lambda: x.state() == DS.ALARM))
+    x.read_attributes(["Status", "coolingWaterFlow", "State"])
+    check("and it stays, read after read",
+          [x.state() for _ in range(5)], [DS.ALARM] * 5)
+    bench.tell(xray, errors="", coolingWaterFlow=2.5)
+    check("box back: ON", until(lambda: x.state() == DS.ON))
 
     print("\nelectron gun")
     bench.tell(gun, operate=1, interlock=True, actualEnergyVoltage=3000.0)
@@ -413,6 +480,7 @@ def main(argv):
     sys.path.insert(0, os.path.join(repo, "PrevacBridge"))
     from PrevacBridge import PrevacBridge as bridge
     the_source(repo, bridge)
+    the_messages(bridge)
     bench = Bench(repo)
     try:
         the_servers(bench)

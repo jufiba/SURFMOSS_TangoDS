@@ -35,12 +35,18 @@ What is published, and when it is believed:
   UntrustedStates           -> values INVALID. With the hardware off the
                                Prevac servers go on answering ATTR_VALID
                                zeros, and a zero water flow is an alarm
-  operate not 0 or 1        -> values INVALID, same reason (it reads 2)
+  operate not 0 or 1        -> values INVALID. It reads 2 with the hardware
+                               off, and also with it on and the cooling box
+                               missing. Prevac does not document it
   source State FAULT        -> values INVALID, State FAULT
   operate = 0 / 1           -> State STANDBY / ON
   ON, with an attribute
   outside its min/max alarm -> State ALARM. Tango does that by itself, and only
                                from ON, so nothing alarms in STANDBY
+  source goes to ALARM
+  while operating           -> State ALARM, whatever operate says from then on,
+                               until the source leaves ALARM. Without having
+                               been operating it is only said in Status
 """
 
 # PyTango imports
@@ -61,7 +67,7 @@ __all__ = ["PrevacXR40B", "PrevacES40", "PrevacEA15", "main"]
 
 
 Snapshot = collections.namedtuple(
-    "Snapshot", "mono wall state status values problems")
+    "Snapshot", "mono wall state status values problems tripped")
 
 EMPTY = {int: 0, float: 0.0, bool: False, str: ""}
 
@@ -108,7 +114,19 @@ def is_timeout(exc):
 
 
 def explain(exc):
+    """The error in one line, saying which step failed.
+
+    The first entry of a Tango error is the lowest-level one. For a server
+    that is not running that is a CORBA code, or "The connection request was
+    delayed", because opening the proxy has just tried. Neither says what to do.
+    """
     if isinstance(exc, tango.DevFailed) and exc.args:
+        reasons = [err.reason for err in exc.args]
+        if "API_CantConnectToDatabase" in reasons:
+            return "the Prevac database does not answer (is that PC on?)"
+        if "API_CantConnectToDevice" in reasons:
+            return ("the Prevac database answers but this device's server does "
+                    "not (are the servers on that PC started?)")
         return " ".join(exc.args[0].desc.split())
     return "%s" % (exc,)
 
@@ -131,6 +149,8 @@ class Source(threading.Thread):
         self.stop_event = threading.Event()
         self.snap = None                     # last successful reading
         self.error = None                    # why the last attempt failed
+        self.operating = False               # see trip()
+        self.calm_since = None
         self.attempts = 0
         self.count = 0
         self.proxy = None
@@ -191,13 +211,35 @@ class Source(threading.Thread):
                 except (TypeError, ValueError):
                     problems.append("%s: %r is not %s"
                                     % (name, reply.value, kind.__name__))
-        self.snap = Snapshot(time.monotonic(), time.time(), state,
-                             " ".join(status.split()), values, problems)
+        now = time.monotonic()
+        tripped = self.trip(now, state, values.get("operate"))
+        self.ds.discard(values)
+        self.snap = Snapshot(now, time.time(), state, " ".join(status.split()),
+                             values, problems, tripped)
         self.count += 1
         self.attempts += 1
         if self.error is not None:
             self.ds.info_stream("%s answers again" % self.device)
         self.error = None
+
+    def trip(self, now, state, operate):
+        """True if the source is in ALARM and was operating when it went there.
+
+        What operate reads after an interlock trips is not known, so it is not
+        asked: only whether it was 1 before. State and operate may not change
+        in the same reading, hence StaleTime of margin before a source that
+        stopped operating without an alarm counts as switched off normally.
+        """
+        if operate == 1:
+            self.operating, self.calm_since = True, None
+        if state == "ALARM":
+            return self.operating
+        if operate != 1 and self.operating:
+            if self.calm_since is None:
+                self.calm_since = now
+            elif now - self.calm_since > self.ds.StaleTime:
+                self.operating = False
+        return False
 
     def failed(self, exc):
         self.proxy = None                    # look the device up again
@@ -420,6 +462,12 @@ class PrevacMirror(Device):
                                  % (name, value, limit, bound))
         return "; ".join(found)
 
+    def discard(self, values):
+        """Remove from a reading what the source itself says is not measured.
+
+        Called from the reading thread: it must touch nothing but `values`.
+        """
+
     def judge(self):
         """Derive State and Status now, so neither can outlive its reading."""
         if self.misconfigured:
@@ -441,14 +489,23 @@ class PrevacMirror(Device):
                 " | errors: %s" % errors if errors else ""))
             return
         if reason:
-            self.set_state(DevState.UNKNOWN)
-            self.set_status("Values not trusted, %s. %s says: %s"
-                            % (reason, source.device, snap.status))
+            if snap.tripped:
+                self.set_state(DevState.ALARM)
+                text = "Went into ALARM while operating. Values"
+            else:
+                self.set_state(DevState.UNKNOWN)
+                text = "Values"
+            self.set_status("%s not trusted, %s. %s is in %s: %s"
+                            % (text, reason, source.device, snap.state,
+                               snap.status))
             return
         state, text = self.working_state(snap)
+        if snap.tripped:
+            state = DevState.ALARM
+            text = "Went into ALARM while operating. " + text
         if snap.problems:
             text += " | unreadable: " + "; ".join(snap.problems)
-        if state == DevState.ON:
+        if state in (DevState.ON, DevState.ALARM):
             limits = self.past_limits(snap)
             if limits:
                 text = "Out of limits: %s | %s" % (limits, text)
@@ -457,8 +514,10 @@ class PrevacMirror(Device):
 
     def working_state(self, snap):
         if snap.values["operate"] == 1:
-            return DevState.ON, "Operating. Source says: %s" % snap.status
-        return DevState.STANDBY, "Standby. Source says: %s" % snap.status
+            return DevState.ON, "Operating. Source is in %s: %s" % (
+                snap.state, snap.status)
+        return DevState.STANDBY, "Standby. Source is in %s: %s" % (
+            snap.state, snap.status)
 
     def delete_device(self):
         for source in self.sources.values():
@@ -475,6 +534,27 @@ class PrevacXR40B(PrevacMirror):
     """XR40B X-ray source controller, dual anode, 15 kV / 50 mA."""
 
     SOURCES = {"main": "synthesium/xrays/xr40b"}
+
+    # Prevac's own text, in `errors`, when the cooling box is off or unplugged.
+    # The three water values then read 0.0 with quality VALID.
+    BOX_LOST = "no communication with coolingbox"
+    WATER = ("coolingWaterFlow", "coolingWaterTemp", "coolingWaterPres")
+
+    def box_lost(self, values):
+        return self.BOX_LOST in values.get("errors", "").lower()
+
+    def discard(self, values):
+        if self.box_lost(values):
+            for name in self.WATER:
+                values.pop(name, None)
+
+    def working_state(self, snap):
+        state, text = PrevacMirror.working_state(self, snap)
+        if self.box_lost(snap.values):
+            text = "Cooling box not answering, water unknown. " + text
+            if state == DevState.ON:
+                state = DevState.ALARM       # nobody is watching the water
+        return state, text
 
     # ----------
     # Attributes
@@ -500,7 +580,9 @@ class PrevacXR40B(PrevacMirror):
 
     operate = attribute(
         dtype='int', label="Operate", format="%d",
-        fget=mirror("main", "operate", int), doc="0 = Standby, 1 = Operate.")
+        fget=mirror("main", "operate", int),
+        doc="0 = Standby, 1 = Operate. Prevac also gives 2, undocumented; "
+            "INVALID here.")
     interlock = attribute(
         dtype='int', label="Interlock", format="%d",
         fget=mirror("main", "interlock", int),
@@ -514,10 +596,12 @@ class PrevacXR40B(PrevacMirror):
         dtype='str', label="Errors", fget=mirror("main", "errors", str))
     emissionVoltage = attribute(
         dtype='double', label="Emission voltage", unit="V", format="%8.1f",
-        fget=mirror("main", "emissionVoltage", float))
+        fget=mirror("main", "emissionVoltage", float),
+        doc="The setpoint, not a measurement, in spite of Prevac's name.")
     emissionCurrent = attribute(
         dtype='double', label="Emission current", unit="mA", format="%6.2f",
-        fget=mirror("main", "emissionCurrent", float))
+        fget=mirror("main", "emissionCurrent", float),
+        doc="The setpoint, not a measurement, in spite of Prevac's name.")
     cathodeCurrent = attribute(
         dtype='double', label="Cathode current", unit="A", format="%6.2f",
         fget=mirror("main", "cathodeCurrent", float))
