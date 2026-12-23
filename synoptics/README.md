@@ -78,6 +78,11 @@ purpose, since a green "ALARM" would mislead. Dashes are normal while that
 hardware is off. The pi-xps screen is now 1280 wide, not 1440: keep the drawing
 within that. 134 references, 0 broken.
 
+Later the same day the LHS10's pressure display was split in two, preparation
+chamber (`gaugePCH`) and main chamber (`gaugeMCH`). Start `LeyboldIG3/2` before
+restarting the panel. The whole drawing was then stretched downwards to y = 996: the
+screen is 1024 high and the menu bar takes 21 of them.
+
 ## Autostart on the panel Pis
 
 `pi-xps`, `pi-leem` and `pi-rackmossbauer` each run a `synoptic.service` that
