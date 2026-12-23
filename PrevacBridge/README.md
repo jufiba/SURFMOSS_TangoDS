@@ -80,10 +80,6 @@ Requests are therefore limited to one at a time **per Prevac server**, looked up
 in the Prevac database, and a timeout closes that server for a while: `RetryMax`
 if an HV card timed out. The log names the server behind each source.
 
-If `analyzercontrol` turns out to share a server with the HV cards, it will
-share that wait too, and `ea15` will spend most of the time in `UNKNOWN` with the
-electronics off.
-
 ## Properties
 
 | Property | Default | |
@@ -146,16 +142,29 @@ Seen on 23-dic-2026:
 - With the cooling box off, `xr40b` is in ALARM with `operate = 2`. With the gun
   unplugged, `es40` is in FAULT, "Cathode failure.", with `operate = 0`.
 
+From Prevac's compiled code, read on that PC by the Claude session there
+(23-dic-2026), not seen happening:
+
+- `operate` is the controller's first status register through the table
+  `[2, 0, 1]`: 0 is Standby, 1 Operate, and 2 a raw state 0 that Prevac does not
+  name. What it reads after an interlock trips is not known.
+- `region_passenergy` counts from 0, so index 6 is 100 eV.
+- `EA15/instrument/analyzercontrol` is in the server `analyzercontrol/analyzercontrol`
+  and the HV cards in `analyzer_manager/hardware`. They do not share a wait, so
+  blocked cards do not take `ea15` to `UNKNOWN`. But on 22-dic-2026
+  `analyzercontrol` did not start while `analyzer_manager` was hanging.
+
 Still to check:
 
 1. **The source operating**: `operate = 1`, its State, and the water flow. If
    Prevac stays in ALARM during normal work, for a cover for instance, so will
    the bridge, and the rule in `trip()` has to be narrower.
-2. **What `operate` reads in standby** with the cooling box on.
-3. **`region_passenergy` counts from 0**, so index 6 is 100 eV. That was the last
-   value used, which fits; compare it with Spectrium.
-4. **Which server each source belongs to**, from the log, for the reason under
-   "How it reads".
+2. **`emissionVoltage` and `emissionCurrent` while operating.** Prevac reads them
+   from different registers than the `*Setpoint` pair, so they may be setpoints
+   only while it is not operating. Compare both pairs.
+3. **The pass energy in each lens mode used.** Prevac rebuilds the list of
+   energies per lens mode; if the index refers to that shorter list,
+   `region_passenergy_eV` is wrong there. Compare with Spectrium.
 
 ## Tests
 
