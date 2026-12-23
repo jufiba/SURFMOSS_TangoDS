@@ -7,7 +7,7 @@ own Tango database on `xps.lab:20000`, which its Spectrium software depends on.
 Registered on 22-dic-2026 and reading the real system since 23-dic-2026, with
 the electronics on but unplugged from the instruments. **Not yet seen with the
 X-ray source operating.** See [What is known so far](#what-is-known-so-far).
-The Starter does not launch it (`mode=0, level=0`).
+The Starter on pi-xps launches it, at level 3 (since 23-dic-2026).
 
 Server `PrevacBridge/1`, to run on **pi-xps**: the firewall on xps.lab lets
 nobody else in, so every other client goes through this one.
@@ -130,9 +130,9 @@ executable does not exist until then. In the shared root on wolframite:
 pip install -e --no-deps --break-system-packages .
 ```
 
-It is started by hand on pi-xps, `/usr/local/bin/PrevacBridge 1 -v2`, until it
-has run for a while. It connects by itself whenever the Prevac servers appear,
-within `RetryMax`.
+The Starter on pi-xps launches it, at level 3. To see its log, stop it in Astor and
+run `/usr/local/bin/PrevacBridge 1 -v2` by hand. It connects by itself whenever
+the Prevac servers appear, within `RetryMax`.
 
 ## What is known so far
 
