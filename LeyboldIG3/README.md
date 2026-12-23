@@ -21,6 +21,19 @@ Registered with `mode=0, level=0`, so the Starter does not launch it. Start it
 by hand (`/usr/local/bin/LeyboldIG3 1 -v2`) until it has run for a while; the
 other two vacuum servers on that Pi sit at level 3.
 
+### The second one: `lhs10/vacuum/gaugeMCH`
+
+The main chamber of the LHS10 has its own IG3, registered on 23-dic-2026 as
+**`lhs10/vacuum/gaugeMCH`** (server `LeyboldIG3/2`), also on pi-xps, on
+`/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A5069RR4-if00-port0`. `by-id` is
+right here: this adapter is an FTDI with a serial number of its own, unlike the
+Prolific above. The Pi's other FTDI (`A10LDBNE`) is the turbo's RS485.
+
+Asked directly on the port before registering it, at 9600 baud: `H` gives
+`IG3 11` (V11; the first gauge is V14), `S14` gives `1` (emission on) and `S00`
+gives `6.840E-08`. The unit is still to be compared with the gauge's display,
+see the switches below. Registered with `mode=0, level=0`.
+
 ## The cable: straight through, NOT a null modem
 
 **The IG3 does not want a null-modem cable.** Table 6.1 of the manual:

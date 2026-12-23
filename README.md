@@ -43,7 +43,7 @@ with `Read-only file system`. See
 ## Device Servers
 
 **37 servers install** from this repository (`[project.scripts]`), of which
-**36 have devices registered** in the Tango database, for **56 devices** in
+**36 have devices registered** in the Tango database, for **57 devices** in
 total. `WaterSwitch` installs but has no registered instance, and
 `PrevacBridge` runs on pi-xps but is still being checked; see its README.
 
@@ -62,7 +62,7 @@ Retired and paused servers are **not** listed here — see
 | `CenterOneGauge` | Leybold CenterOne single-channel vacuum gauge |
 | `GammaVacuumDigitel` | Gamma Vacuum DIGITEL ion-pump supplies (SPCe, QPC) over Telnet |
 | `GranvillePhillips350` | Granville Phillips 350 gauge controller |
-| `LeyboldIG3` | Leybold IG3 gauge electronics (`lhs10/vacuum/gaugePCH`) |
+| `LeyboldIG3` | Leybold IG3 gauge electronics (`lhs10/vacuum/gaugePCH`, `gaugeMCH`) |
 | `MKSGauge` | MKS PDR9000 unit with 972B transducer |
 
 ### Pumps & flow
