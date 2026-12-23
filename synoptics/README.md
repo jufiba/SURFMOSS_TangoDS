@@ -70,6 +70,14 @@ The one reference still *not checkable* is
 `mossbauer/temperature/roomtemperature` on `mossbauer.jdw:150` — registered,
 not running. Nothing to fix in the drawing.
 
+**23-dic-2026**: `xps.jdw` gained three blocks for the Prevac system
+(`lhs10/prevac/xr40b`, `es40` and `ea15`, through `PrevacBridge`). In each, the
+coloured rectangle is the bridge's State and the word beside it is what Prevac
+itself says; they can differ, see `PrevacBridge/README.md`. The word is on grey on
+purpose, since a green "ALARM" would mislead. Dashes are normal while that
+hardware is off. The pi-xps screen is now 1280 wide, not 1440: keep the drawing
+within that. 134 references, 0 broken.
+
 ## Autostart on the panel Pis
 
 `pi-xps`, `pi-leem` and `pi-rackmossbauer` each run a `synoptic.service` that

@@ -274,4 +274,277 @@ JDFile v11 {
     text:"Preparation Chamber",
          "     (turbo Pump)"
   }
+  JDRoundRectangle {
+    summit:672,322,1264,504
+    origin:968,413
+    name:"RoundRectangle"
+  }
+  JDLabel {
+    summit:682,334,1002,376
+    origin:842,355
+    lineWidth:0
+    name:"Label"
+    font:"Dialog",0,29
+    text:"X-ray Source XR40B"
+  }
+  JDRectangle {
+    summit:1012,337,1092,373
+    origin:1052,355
+    fillStyle:1
+    name:"lhs10/prevac/xr40b/State"
+  }
+  JDSwingObject {
+    summit:1104,334,1246,376
+    origin:1175,355
+    fillStyle:1
+    lineWidth:0
+    name:"lhs10/prevac/xr40b/sourceState"
+    extensions:{
+      unitVisible:"true"
+      userFormat:""
+      alarmEnabled:"true"
+      validBackground:"238,238,238"
+      invalidText:"-----"
+    }
+    className:"fr.esrf.tangoatk.widget.attribute.SimpleScalarViewer"
+    font:"Dialog",0,25
+  }
+  JDLabel {
+    summit:690,388,959,422
+    origin:824,405
+    lineWidth:0
+    name:"Label"
+    font:"Dialog",0,27
+    text:"Power"
+  }
+  JDSwingObject {
+    summit:690,426,959,490
+    origin:824,458
+    fillStyle:1
+    lineWidth:0
+    name:"lhs10/prevac/xr40b/powerOnAnode"
+    extensions:{
+      unitVisible:"true"
+      userFormat:""
+      alarmEnabled:"true"
+      validBackground:"0,255,0"
+      invalidText:"-----"
+    }
+    className:"fr.esrf.tangoatk.widget.attribute.SimpleScalarViewer"
+    font:"Dialog",0,41
+  }
+  JDLabel {
+    summit:977,388,1246,422
+    origin:1111,405
+    lineWidth:0
+    name:"Label"
+    font:"Dialog",0,27
+    text:"Water Flow"
+  }
+  JDSwingObject {
+    summit:977,426,1246,490
+    origin:1111,458
+    fillStyle:1
+    lineWidth:0
+    name:"lhs10/prevac/xr40b/coolingWaterFlow"
+    extensions:{
+      unitVisible:"true"
+      userFormat:""
+      alarmEnabled:"true"
+      validBackground:"0,255,0"
+      invalidText:"-----"
+    }
+    className:"fr.esrf.tangoatk.widget.attribute.SimpleScalarViewer"
+    font:"Dialog",0,41
+  }
+  JDRoundRectangle {
+    summit:672,514,1264,696
+    origin:968,605
+    name:"RoundRectangle"
+  }
+  JDLabel {
+    summit:682,526,1002,568
+    origin:842,547
+    lineWidth:0
+    name:"Label"
+    font:"Dialog",0,29
+    text:"Electron Gun ES40"
+  }
+  JDRectangle {
+    summit:1012,529,1092,565
+    origin:1052,547
+    fillStyle:1
+    name:"lhs10/prevac/es40/State"
+  }
+  JDSwingObject {
+    summit:1104,526,1246,568
+    origin:1175,547
+    fillStyle:1
+    lineWidth:0
+    name:"lhs10/prevac/es40/sourceState"
+    extensions:{
+      unitVisible:"true"
+      userFormat:""
+      alarmEnabled:"true"
+      validBackground:"238,238,238"
+      invalidText:"-----"
+    }
+    className:"fr.esrf.tangoatk.widget.attribute.SimpleScalarViewer"
+    font:"Dialog",0,25
+  }
+  JDLabel {
+    summit:690,580,959,614
+    origin:824,597
+    lineWidth:0
+    name:"Label"
+    font:"Dialog",0,27
+    text:"Voltage"
+  }
+  JDSwingObject {
+    summit:690,618,959,682
+    origin:824,650
+    fillStyle:1
+    lineWidth:0
+    name:"lhs10/prevac/es40/actualEnergyVoltage"
+    extensions:{
+      unitVisible:"true"
+      userFormat:""
+      alarmEnabled:"true"
+      validBackground:"0,255,0"
+      invalidText:"-----"
+    }
+    className:"fr.esrf.tangoatk.widget.attribute.SimpleScalarViewer"
+    font:"Dialog",0,41
+  }
+  JDLabel {
+    summit:977,580,1246,614
+    origin:1111,597
+    lineWidth:0
+    name:"Label"
+    font:"Dialog",0,27
+    text:"Emission"
+  }
+  JDSwingObject {
+    summit:977,618,1246,682
+    origin:1111,650
+    fillStyle:1
+    lineWidth:0
+    name:"lhs10/prevac/es40/actualEmissionCurrent"
+    extensions:{
+      unitVisible:"true"
+      userFormat:""
+      alarmEnabled:"true"
+      validBackground:"0,255,0"
+      invalidText:"-----"
+    }
+    className:"fr.esrf.tangoatk.widget.attribute.SimpleScalarViewer"
+    font:"Dialog",0,41
+  }
+  JDRoundRectangle {
+    summit:672,706,1264,888
+    origin:968,797
+    name:"RoundRectangle"
+  }
+  JDLabel {
+    summit:682,718,1002,760
+    origin:842,739
+    lineWidth:0
+    name:"Label"
+    font:"Dialog",0,29
+    text:"Analyser EA15"
+  }
+  JDRectangle {
+    summit:1012,721,1092,757
+    origin:1052,739
+    fillStyle:1
+    name:"lhs10/prevac/ea15/State"
+  }
+  JDSwingObject {
+    summit:1104,718,1246,760
+    origin:1175,739
+    fillStyle:1
+    lineWidth:0
+    name:"lhs10/prevac/ea15/control_state"
+    extensions:{
+      unitVisible:"true"
+      userFormat:""
+      alarmEnabled:"true"
+      validBackground:"238,238,238"
+      invalidText:"-----"
+    }
+    className:"fr.esrf.tangoatk.widget.attribute.SimpleScalarViewer"
+    font:"Dialog",0,25
+  }
+  JDLabel {
+    summit:690,772,863,806
+    origin:776,789
+    lineWidth:0
+    name:"Label"
+    font:"Dialog",0,27
+    text:"Pass Energy"
+  }
+  JDSwingObject {
+    summit:690,810,863,874
+    origin:776,842
+    fillStyle:1
+    lineWidth:0
+    name:"lhs10/prevac/ea15/region_passenergy_eV"
+    extensions:{
+      unitVisible:"true"
+      userFormat:""
+      alarmEnabled:"true"
+      validBackground:"0,255,0"
+      invalidText:"-----"
+    }
+    className:"fr.esrf.tangoatk.widget.attribute.SimpleScalarViewer"
+    font:"Dialog",0,33
+  }
+  JDLabel {
+    summit:881,772,1054,806
+    origin:967,789
+    lineWidth:0
+    name:"Label"
+    font:"Dialog",0,27
+    text:"MCP"
+  }
+  JDSwingObject {
+    summit:881,810,1054,874
+    origin:967,842
+    fillStyle:1
+    lineWidth:0
+    name:"lhs10/prevac/ea15/mcp_voltage"
+    extensions:{
+      unitVisible:"true"
+      userFormat:""
+      alarmEnabled:"true"
+      validBackground:"0,255,0"
+      invalidText:"-----"
+    }
+    className:"fr.esrf.tangoatk.widget.attribute.SimpleScalarViewer"
+    font:"Dialog",0,33
+  }
+  JDLabel {
+    summit:1072,772,1245,806
+    origin:1158,789
+    lineWidth:0
+    name:"Label"
+    font:"Dialog",0,27
+    text:"Phosphor"
+  }
+  JDSwingObject {
+    summit:1072,810,1245,874
+    origin:1158,842
+    fillStyle:1
+    lineWidth:0
+    name:"lhs10/prevac/ea15/phosphor_voltage"
+    extensions:{
+      unitVisible:"true"
+      userFormat:""
+      alarmEnabled:"true"
+      validBackground:"0,255,0"
+      invalidText:"-----"
+    }
+    className:"fr.esrf.tangoatk.widget.attribute.SimpleScalarViewer"
+    font:"Dialog",0,33
+  }
 }
