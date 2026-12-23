@@ -4,9 +4,10 @@ Read-only mirror, in the laboratory's Tango, of the **Prevac XPS** on the LH10
 chamber: X-ray source, electron gun and analyser. The Prevac system keeps its
 own Tango database on `xps.lab:20000`, which its Spectrium software depends on.
 
-**Not registered yet, and not yet run against the real xps.lab** (22-dic-2026).
-It has only been tested against a simulated Prevac. See
-[Checks on the first start](#checks-on-the-first-start).
+Registered on 22-dic-2026 and reading the real system since 23-dic-2026, with
+the electronics on but unplugged from the instruments. **Not yet seen with the
+X-ray source operating.** See [What is known so far](#what-is-known-so-far).
+The Starter does not launch it (`mode=0, level=0`).
 
 Server `PrevacBridge/1`, to run on **pi-xps**: the firewall on xps.lab lets
 nobody else in, so every other client goes through this one.
@@ -33,8 +34,14 @@ Images and spectra (about 650k elements each) are never requested.
 | `UNKNOWN` | source off, unreachable or not to be believed. **Normal**: that PC is often off |
 | `STANDBY` | answering, `operate = 0` |
 | `ON` | answering, `operate = 1`. On `ea15`, `analyzercontrol` answers |
-| `ALARM` | `ON`, with an attribute past its limits. Never from `STANDBY` |
+| `ALARM` | something went wrong **while operating**: an attribute past its limits, the source gone into ALARM, or its cooling box lost |
 | `FAULT` | the source is in FAULT, or a property here is wrong |
+
+A source in ALARM that was not operating is not an alarm here, only a line in
+`Status`: with the cooling box off or the cables unplugged that is where it
+sits. What counts is that `operate` was 1 before. What it reads afterwards does
+not, because nobody knows what Prevac puts there when an interlock trips. The
+`ALARM` lasts until the source leaves its own; `Init` also forgets it.
 
 What Prevac itself says is in `sourceState` and `sourceStatus` (on `ea15`,
 `control_state`, `mcp_state` and so on; `OFFLINE` when it cannot be read).
@@ -50,7 +57,14 @@ when the source
 
 - cannot be read, or its last reading is older than `StaleTime`;
 - is in `FAULT` or in one of `UntrustedStates`;
-- reports an `operate` other than 0 or 1 (with the hardware off it reads 2).
+- reports an `operate` other than 0 or 1. It reads 2 with the hardware off, and
+  also with it on and the cooling box missing.
+
+The three `coolingWater*` values are also INVALID when `errors` has "No
+communication with CoolingBox module": they read zero then.
+
+`emissionVoltage` and `emissionCurrent` are **setpoints**, in spite of their names
+(Juan, 23-dic-2026): 15 kV and 10 mA with nothing connected.
 
 `lastRead`, `lastReadAge` and `UpdateCount` describe the readings themselves,
 so they stay valid through all of that.
@@ -79,9 +93,15 @@ electronics off.
 | `ProxyTimeout` | 1500 ms | |
 | `StaleTime` | 10 s | must be above `PollPeriod` |
 | `RetryMin`, `RetryMax` | 5 s, 60 s | |
-| `UntrustedStates` | `UNKNOWN,FAULT` | `OFF` is not included; see the checks below |
+| `UntrustedStates` | `UNKNOWN,FAULT` | `OFF` is not included; see "What is known so far" |
 
 ## Alarms
+
+**Do not enable the rule below until the source has been watched operating.**
+
+The Prevac servers are started by hand on their PC. If nobody does, the X-rays
+can be on with the bridge in `UNKNOWN`, and **the water is not being watched**
+and nothing says so. Starting them belongs to switching the source on.
 
 **Cooling water.** The specification is 3.5 l/min; it runs at about 2.5, which is
 accepted as its normal value (Juan, 22-dic-2026). The threshold is the attribute
@@ -114,21 +134,28 @@ executable does not exist until then. In the shared root on wolframite:
 pip install -e --no-deps --break-system-packages .
 ```
 
-Then register it, with the Starter not launching it (`mode=0, level=0`), and
-start it by hand on pi-xps, `/usr/local/bin/PrevacBridge 1 -v2`, until it has
-run for a while.
+It is started by hand on pi-xps, `/usr/local/bin/PrevacBridge 1 -v2`, until it
+has run for a while. It connects by itself whenever the Prevac servers appear,
+within `RetryMax`.
 
-## Checks on the first start
+## What is known so far
 
-Assumptions taken from the description of the system, not from the system:
+Seen on 23-dic-2026:
 
-1. **`deviceStatus`, `remote` and `region_lensmode` are integers.** One that is
-   not is left INVALID and named in `Status` as "unreadable".
-2. **`region_passenergy` counts from 0**, so index 0 is 1 eV. Compare
-   `region_passenergy_eV` with what Spectrium shows.
-3. **What State the XR40B and ES40 give when on but not operating.** If Prevac
-   reports `OFF` for hardware that is really off, add it to `UntrustedStates`.
-4. **Which server each source belongs to**, from the log, for the reason above.
+- `deviceStatus`, `remote` and `region_lensmode` are integers, as assumed.
+- With the cooling box off, `xr40b` is in ALARM with `operate = 2`. With the gun
+  unplugged, `es40` is in FAULT, "Cathode failure.", with `operate = 0`.
+
+Still to check:
+
+1. **The source operating**: `operate = 1`, its State, and the water flow. If
+   Prevac stays in ALARM during normal work, for a cover for instance, so will
+   the bridge, and the rule in `trip()` has to be narrower.
+2. **What `operate` reads in standby** with the cooling box on.
+3. **`region_passenergy` counts from 0**, so index 6 is 100 eV. That was the last
+   value used, which fits; compare it with Spectrium.
+4. **Which server each source belongs to**, from the log, for the reason under
+   "How it reads".
 
 ## Tests
 

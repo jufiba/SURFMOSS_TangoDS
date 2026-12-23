@@ -43,9 +43,9 @@ with `Read-only file system`. See
 ## Device Servers
 
 **37 servers install** from this repository (`[project.scripts]`), of which
-**35 have devices registered** in the Tango database, for **53 devices** in
+**36 have devices registered** in the Tango database, for **56 devices** in
 total. `WaterSwitch` installs but has no registered instance, and
-`PrevacBridge` is not registered yet.
+`PrevacBridge` is registered but started by hand on pi-xps; see its README.
 
 Each server has its own `README.md` with the instrument's protocol and the
 traps found along the way; that is the reference, not this table.
