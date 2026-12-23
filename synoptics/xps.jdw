@@ -2,7 +2,7 @@ JDFile v11 {
   Global {
   }
   JDLabel {
-    summit:110,19,538,84
+    summit:74,19,574,84
     origin:163,32
     lineWidth:0
     name:"Label"
@@ -266,7 +266,7 @@ JDFile v11 {
     text:"XPS/Prevac Status"
   }
   JDLabel {
-    summit:718,98,1084,186
+    summit:691,98,1111,186
     origin:840,111
     lineWidth:0
     name:"Label"
