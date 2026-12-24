@@ -29,10 +29,11 @@ The main chamber of the LHS10 has its own IG3, registered on 23-dic-2026 as
 right here: this adapter is an FTDI with a serial number of its own, unlike the
 Prolific above. The Pi's other FTDI (`A10LDBNE`) is the turbo's RS485.
 
-Asked directly on the port before registering it, at 9600 baud: `H` gives
-`IG3 11` (V11; the first gauge is V14), `S14` gives `1` (emission on) and `S00`
-gives `6.840E-08`. The unit is still to be compared with the gauge's display,
-see the switches below. Registered with `mode=0, level=0`.
+**The two were swapped at first**, and Juan put them right on the evening of
+23-dic-2026. The ports in the database did not change; the gauges did. `H` tells
+them apart: `gaugePCH` answers `IG3 11` (V11) and `gaugeMCH` answers `IG3 14`
+(V14). So the V14 unit verified on 10-dic-2026, below, is the main chamber's,
+and what `gaugePCH` published while V14 was on its port came from that unit.
 
 ## The cable: straight through, NOT a null modem
 
