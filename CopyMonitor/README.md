@@ -72,23 +72,26 @@ nothing to show.
 
 ## Where it runs
 
-On wolframite, with `superficies_ro` mounted read-only as `surfmoss_lectura`.
+On wolframite, with `superficies_ro` mounted read-only as `surfmoss_lectura`
+(`surfmoss_superficies` until IT resets the password of the former).
 An ssh key would have meant write and delete rights over the data for
 something that only looks.
 
 Do not create `.copias` inside the mount point: with the share unmounted, its
 absence is what tells `FAULT` from "never copied".
 
-Server `CopyMonitor/lab`, devices `lab/copias/<computer>`. **Not registered
-yet.** The rule for `AlarmNotifier`:
+Server `CopyMonitor/lab`, devices `lab/copias/<computer>`, under the Starter at
+level 1. In service for `vsm` since 31-Dec-2026. Its rule in `AlarmNotifier`:
 
 ```
-name=copiasVsm enabled=yes dev=lab/copias/vsm alarm=ALARM ok=ON ctx=lab/copias/vsm msg=El ordenador del VSM no está copiando sus datos a hematite
+name=copiasVsm enabled=yes dev=lab/copias/vsm alarm=ALARM,FAULT ok=ON persist=60 ctx=lab/copias/vsm msg=El ordenador del VSM no copia sus datos a hematite, o no se puede comprobar
 ```
 
 `OFF` is in neither set on purpose: a computer switched off while its copies
-were failing still has data that never left it. Put `FAULT` in the `alarm=` of
-one computer only, or losing hematite sends a mail per instrument.
+were failing still has data that never left it. Only the `vsm` rule has `FAULT`
+in `alarm=`; with it in every rule, losing hematite would send a mail per
+instrument. `persist=60` is ten minutes, so that a restart of hematite passes
+unremarked.
 
 ## Tests
 
