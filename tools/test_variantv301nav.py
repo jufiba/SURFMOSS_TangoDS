@@ -65,6 +65,9 @@ class StubSerial:
     def read(self, n):
         return self.chunk[:n]
 
+    def close(self):
+        self.closed = True
+
 
 def build(module):
     class Fake(module.VarianTV301nav):
@@ -151,6 +154,18 @@ def read_methods(module):
           b"125" in dev.ser.written[-1], False)
 
 
+def closing(module):
+    print("\ndelete_device closes the port and sends the pump nothing")
+    dev = build(module)
+    port = dev.ser
+    dev.delete_device()
+    check("bytes sent on the way out", port.written, [])
+    check("port closed", getattr(port, "closed", False), True)
+    dev.ser = None
+    dev.delete_device()
+    check("no port to close: no exception", True, True)
+
+
 def main(argv):
     args = argv[1:]
     repo = DEFAULT_ROOT
@@ -175,6 +190,7 @@ def main(argv):
 
     readcommand_cases(module, module.VarianError)
     read_methods(module)
+    closing(module)
 
     print("\n%s" % ("FAILURES: %d" % FAILS if FAILS else "all checks passed"))
     return 1 if FAILS else 0

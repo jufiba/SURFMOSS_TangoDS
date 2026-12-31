@@ -43,9 +43,20 @@ Status codes: `Stop`, `WaitinIntlk`, `Starting`, `Auto-tuning`, `Braking`,
 ## Notes
 
 - **`init_device` puts the pump in serial mode (window 008 = 0)**, taking full
-  control away from the front panel and the remote connector; `delete_device`
-  hands it back to remote read-only. Stopping the server therefore releases
-  control.
+  control away from the front panel and the remote connector, and leaves it
+  running or stopped as it found it.
+- **`delete_device` leaves the pump in serial mode, on purpose** (since
+  31-dic-2026). It used to return it to remote mode, where the START/STOP input
+  rules. This pump wears the factory cover connector, which ties START and
+  INTERLOCK active, so by the manual (p. 74) stopping the server, or an `Init`,
+  could start the pump. That was read in the code and the manual, not tried on
+  the pump; it was found turning, unexpectedly, on 31-dic-2026.
+- **It can still start by itself when its mains comes back**: remote is the
+  controller's default mode, and with that cover it starts as soon as it has
+  power. No server can prevent that; only opening the START/STOP link in the
+  connector (pins 1 and 2) does. After a power cut the server needs an `Init`
+  to take control again: in remote mode the controller ignores `Stop`, although
+  the device then says `OFF`. Believe `running` and `frequency`.
 - Hardened: a switched-off pump faults with the reason instead of taking the
   server down. No reconnect thread.
 - The `frequency` attribute was renamed from `frecuency`: a client (synoptic,

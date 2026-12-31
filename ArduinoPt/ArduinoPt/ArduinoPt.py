@@ -25,7 +25,18 @@ from tango import AttrWriteType
 # PROTECTED REGION ID(ArduinoPt.additionnal_import) ENABLED START #
 import os
 import sys
+import math
+import time
 import serial
+
+
+class ArduinoPtError(Exception):
+    """The board gave no temperature. The text says why."""
+
+
+class NoRTD(ArduinoPtError):
+    """The board answers, and says that it has no resistor to read."""
+
 # PROTECTED REGION END #    //  ArduinoPt.additionnal_import
 
 __all__ = ["ArduinoPt", "main"]
@@ -36,6 +47,66 @@ class ArduinoPt(Device):
     An Arduino connected to a Pt module.
     """
     # PROTECTED REGION ID(ArduinoPt.class_variable) ENABLED START #
+
+    # Opening the port resets the Arduino, and what it is sent while it starts
+    # is lost. Asked 3 s after opening, it always answered (31-dic-2026).
+    BootTime = 3.0
+    # The firmware answers once per turn of its loop: 0.6 to 2.6 s measured.
+    ReplyTime = 4.0
+    # How many times init_device asks before giving up.
+    Tries = 3
+
+    def open_port(self):
+        self.ser=serial.Serial(self.SerialPort,9600,bytesize=8,parity="N",stopbits=1,
+                               timeout=self.ReplyTime,write_timeout=1)
+        self.ready_at=time.monotonic()+self.BootTime
+
+    def close_port(self):
+        ser,self.ser=self.ser,None
+        if (ser is not None):
+            try:
+                ser.close()
+            except Exception as e:
+                self.debug_stream("Closing %s: %s"%(self.SerialPort,e))
+
+    def ask(self):
+        """One *PT exchange: the temperature, or ArduinoPtError."""
+        try:
+            # A reply that came after its own request timed out is not the
+            # reply to this one.
+            self.ser.reset_input_buffer()
+            self.ser.write(b"*PT\n")
+            raw=self.ser.readline()
+        except Exception as e:
+            # Not only SerialException: a USB adapter that went away also
+            # raises OSError or termios.error. This descriptor is dead even if
+            # the adapter comes back, so the next read opens a new one.
+            self.close_port()
+            raise ArduinoPtError("Lost %s: %s"%(self.SerialPort,e))
+        if (not raw):
+            raise ArduinoPtError("No response from the Arduino on %s"%self.SerialPort)
+        pt=raw.decode("ascii","replace").strip()
+        if (pt=="Fault"):
+            raise NoRTD("The Arduino answers, but reports no Pt resistor connected")
+        # A line cut short by the timeout can still look like a number.
+        try:
+            value=float(pt) if raw.endswith(b"\n") else math.nan
+        except ValueError:
+            value=math.nan
+        if (not math.isfinite(value)):
+            raise ArduinoPtError("Unusable answer from the Arduino on %s: %r"
+                                 %(self.SerialPort,raw))
+        return value
+
+    def good(self,value):
+        self.set_state(tango.DevState.ON)
+        self.set_status("Pt resistor connected, %.2f C read at %s"
+                        %(value,time.strftime("%Y-%m-%d %H:%M:%S")))
+
+    def bad(self,why):
+        self.set_state(tango.DevState.FAULT)
+        self.set_status(str(why))
+        self.error_stream(str(why))
     # PROTECTED REGION END #    //  ArduinoPt.class_variable
 
     # -----------------
@@ -66,39 +137,26 @@ class ArduinoPt(Device):
         # reason, not OFF: OFF means an instrument that answered and has
         # its output disabled.
         self.ser=None
+        self.ready_at=0.0
         try:
-            self.ser=serial.Serial(self.SerialPort,9600,bytesize=8,parity="N",stopbits=1,timeout=5)
-        except (serial.SerialException,ValueError) as e:
-            self.set_state(tango.DevState.FAULT)
-            self.set_status("Can't open %s: %s"%(self.SerialPort,e))
-            self.error_stream("Can't open %s: %s"%(self.SerialPort,e))
-            return
-        try:
-            self.ser.write(b"*PT\n")
-            pt=self.ser.readline().decode("ascii").strip()
+            self.open_port()
         except Exception as e:
-            # Was OFF, which on these supplies means "output disabled".
-            # Not being able to reach the Arduino is a different fact.
-            self.set_state(tango.DevState.FAULT)
-            self.set_status("No response from the Arduino on %s: %s"%(self.SerialPort,e))
-            self.error_stream("No response from the Arduino on %s: %s"%(self.SerialPort,e))
+            self.bad("Can't open %s: %s"%(self.SerialPort,e))
             return
-        if (not pt):
-            # An empty line is what an absent board gives: readline() times out
-            # and returns nothing, which raises nothing. Falling through to the
-            # else below made silence read as "Pt resistor connected".
-            self.set_state(tango.DevState.FAULT)
-            self.set_status("No response from the Arduino on %s: it answered "
-                            "*PT with an empty line"%self.SerialPort)
-            self.error_stream("Empty answer to *PT on %s"%self.SerialPort)
-        elif (pt=="Fault"):
-            self.set_state(tango.DevState.FAULT)
-            self.set_status("No Pt resistor connected")
-            self.debug_stream("No Pt resistor connected to Arduino")
-        else:
-            self.set_state(tango.DevState.ON)
-            self.set_status("Pt resistor connected")
-            self.debug_stream("Pt resistor connected to Arduino")
+        # It used to ask once, at once, while the board was still restarting:
+        # FAULT on every start with a board that worked.
+        time.sleep(self.BootTime)
+        for i in range(self.Tries):
+            try:
+                self.good(self.ask())
+                return
+            except NoRTD as e:
+                self.bad(e)
+                return
+            except ArduinoPtError as e:
+                self.bad(e)
+                if (self.ser is None):
+                    return
         # PROTECTED REGION END #    //  ArduinoPt.init_device
     def always_executed_hook(self):
         # PROTECTED REGION ID(ArduinoPt.always_executed_hook) ENABLED START #
@@ -107,8 +165,8 @@ class ArduinoPt(Device):
 
     def delete_device(self):
         # PROTECTED REGION ID(ArduinoPt.delete_device) ENABLED START #
-        if (self.ser is not None):
-            self.ser.close()
+        if (getattr(self,"ser",None) is not None):
+            self.close_port()
         # PROTECTED REGION END #    //  ArduinoPt.delete_device
 
     # ------------------
@@ -117,21 +175,24 @@ class ArduinoPt(Device):
 
     def read_Temperature(self):
         # PROTECTED REGION ID(ArduinoPt.Temperature_read) ENABLED START #
+        # 0.0 is a believable temperature, so without a reading the value is
+        # INVALID. A good reading sets ON: before, a FAULT stayed for ever.
         try:
-            self.ser.write(b"*PT\n")
-            pt=self.ser.readline().decode("ascii").strip()
-            if (pt=="Fault"):
-                self.set_state(tango.DevState.FAULT)
-                self.set_status("No Pt1000 resistor connected")
-                self.debug_stream("No Pt1000 resistor connected to Arduino")
-                return(0.0)
-            else:
-                return(float(pt))
-        except:
-            self.set_state(tango.DevState.OFF)
-            self.set_status("No response from Arduino")
-            self.debug_stream("No response from Arduino")
-            return(0.0)
+            if (self.ser is None):
+                try:
+                    self.open_port()
+                except Exception as e:
+                    raise ArduinoPtError("Can't open %s: %s"%(self.SerialPort,e))
+            if (time.monotonic()<self.ready_at):
+                # No sleep here: it would hold the client.
+                raise ArduinoPtError("%s open again, the Arduino is restarting"
+                                     %self.SerialPort)
+            value=self.ask()
+        except ArduinoPtError as e:
+            self.bad(e)
+            return (0.0,time.time(),AttrQuality.ATTR_INVALID)
+        self.good(value)
+        return value
         # PROTECTED REGION END #    //  ArduinoPt.Temperature_read
 
 

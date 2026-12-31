@@ -101,9 +101,6 @@ class VarianTV301nav(Device):
             result = result ^ a[i]
         return('{:02x}'.format(result))
 
-    def setRemoteMode(self):
-        self.sendcommand("008","1") # Controller left in remote mode, not serial. It is the default mode after removing power. It is a read-only mode for all the settings.
-
     def setSerialMode(self):
         self.sendcommand("008","0") # Serial mode, full control.
 
@@ -266,13 +263,14 @@ class VarianTV301nav(Device):
 
     def delete_device(self):
         # PROTECTED REGION ID(VarianTV301nav.delete_device) ENABLED START #
-        if (self.ser is None):
-            return
-        try:
-            self.setRemoteMode() # Set "Remote" read-only mode. Just in case.
-        except Exception as e:
-            self.debug_stream("Could not return the pump to remote mode: %s"%e)
-        self.ser.close()
+        # Closes the port and says nothing to the pump. It used to put it back
+        # in remote mode (window 008 = 1) "just in case", and that can START
+        # it: in remote mode the START/STOP input rules, and the cover
+        # connector this pump wears ties START and INTERLOCK to their active
+        # level (manual, p. 74, "Plug & Pump"). Stopping the server, or an
+        # Init, must leave the pump as it was.
+        if (getattr(self,"ser",None) is not None):
+            self.ser.close()
         # PROTECTED REGION END #    //  VarianTV301nav.delete_device
     def read_setSpeed(self):
         # PROTECTED REGION ID(VarianTV301nav.setSpeed_read) ENABLED START #
