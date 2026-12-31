@@ -26,6 +26,8 @@ ArduinoMotor = "ArduinoMotor:main"
 ArduinoPt = "ArduinoPt:main"
 # BronkhorstMFC
 MFC = "MFC:main"
+# CopyMonitor
+CopyMonitor = "CopyMonitor:main"
 # CryoCon32
 CryoCon32 = "CryoCon32:main"
 # ElmitecLEEM2k
@@ -95,6 +97,7 @@ packages = [
     "ArduinoMotor",
     "ArduinoPt",
     "CenterOneGauge",
+    "CopyMonitor",
     "CryoCon32",
     "ElmitecLEEM2k",
     "ElmitecUview",
@@ -135,6 +138,7 @@ ArduinoDAC           = "ArduinoDAC/ArduinoDAC"
 ArduinoMotor         = "ArduinoMotor/ArduinoMotor"
 ArduinoPt            = "ArduinoPt/ArduinoPt"
 CenterOneGauge       = "CenterOneGauge/CenterOneGauge"
+CopyMonitor          = "CopyMonitor/CopyMonitor"
 CryoCon32            = "CryoCon32/CryoCon32"
 ElmitecLEEM2k        = "ElmitecLEEM2k/ElmitecLEEM2k"
 ElmitecUview         = "ElmitecUview/ElmitecUview"

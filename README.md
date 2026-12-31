@@ -42,9 +42,9 @@ with `Read-only file system`. See
 
 ## Device Servers
 
-**37 servers install** from this repository (`[project.scripts]`), of which
+**38 servers install** from this repository (`[project.scripts]`), of which
 **36 have devices registered** in the Tango database, for **57 devices** in
-total. `WaterSwitch` installs but has no registered instance, and
+total. `CopyMonitor` and `WaterSwitch` install but have no registered instance, and
 `PrevacBridge` runs on pi-xps but is still being checked; see its README.
 
 Each server has its own `README.md` with the instrument's protocol and the
@@ -127,6 +127,7 @@ Retired and paused servers are **not** listed here — see
 |---|---|
 | `AnalogInterlock` | Generic threshold interlock between two devices: hysteresis, gate, heartbeat, bypass |
 | `AlarmNotifier` | Watches other servers' `State` and sends mail. Replaces PANIC/PyAlarm |
+| `CopyMonitor` | Says when each instrument computer last copied its data to hematite — *not registered yet* |
 | `NetworkUPSTool` | UPS monitoring through NUT (Network UPS Tools) |
 | `RaspberryButton` | GPIO output pin holding a permissive, with a deadman |
 | `RaspberrySwitch` | GPIO input pin, for reading a switch or a valve position |
